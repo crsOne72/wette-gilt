@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs><clipPath id="r"><rect width="512" height="512" rx="112"/></clipPath></defs>
+  <g clip-path="url(#r)">
+    <rect width="512" height="512" fill="#141416"/>
+    <polygon points="0,0 300,0 212,512 0,512" fill="#ff4d2e"/>
+    <polygon points="300,0 512,0 512,512 212,512" fill="#2f6bff"/>
+    <text x="256" y="330" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="230" text-anchor="middle" fill="#fff">W</text>
+    <circle cx="398" cy="318" r="22" fill="#fff"/>
+  </g>
+</svg>

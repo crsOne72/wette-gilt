@@ -1,0 +1,477 @@
+// Wette gilt. – App-Logik
+// Läuft ohne Build-Schritt. Daten über Supabase oder, ohne Konfiguration, im Demo-Modus.
+(() => {
+'use strict';
+
+const CFG = window.WG_CONFIG || {};
+const TPL = window.WG_TEMPLATES || [];
+const STAKES = window.WG_STAKES || [];
+const QS = new URLSearchParams(location.search);
+const DEMO = !(CFG.supabaseUrl && CFG.supabaseAnonKey) || QS.get('demo') === '1';
+const PENDING = 'wettegilt.pending';
+
+// ------------------------------------------------------------ Hilfen
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const pd = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const fmt = s => (s instanceof Date ? s : pd(s)).toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtS = s => new Date(s).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+const n1 = x => (Math.round((+x || 0) * 10) / 10).toLocaleString('de-DE');
+const daysLeft = s => Math.round((pd(s) - today()) / 864e5);
+const when = t => { const m = Math.round((Date.now() - new Date(t)) / 6e4), d = Math.round(m / 1440); return m < 1 ? 'gerade eben' : m < 60 ? `vor ${m} Min.` : m < 1440 ? `vor ${Math.round(m / 60)} Std.` : d === 1 ? 'gestern' : `vor ${d} Tagen`; };
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
+const baseUrl = () => location.origin + location.pathname;
+const inviteLink = code => baseUrl() + '?einladung=' + encodeURIComponent(code);
+
+// ------------------------------------------------------------ Spiellogik (gleich wie auf dem Server)
+function sums(b, entries) {
+  const s = { c: 0, o: 0 };
+  entries.forEach(e => {
+    if (e.kind !== 'fortschritt' || e.amount == null) return;
+    if (e.user_id === b.creator) s.c += +e.amount; else if (e.user_id === b.opponent) s.o += +e.amount;
+  });
+  s.sc = s.c; s.so = s.o;
+  if (b.mode === 'duell' && b.hc_type === 'prozent' && b.base_creator > 0 && b.base_opponent > 0) {
+    s.sc = s.c / b.base_creator * 100; s.so = s.o / b.base_opponent * 100;
+  }
+  return s;
+}
+function winnerOf(b, s) {
+  if (b.mode === 'solo') {
+    const reached = (b.solo_side === 'creator' ? s.c : s.o) >= +b.target;
+    return (b.solo_side === 'creator') === reached ? b.creator : b.opponent;
+  }
+  return s.sc > s.so ? b.creator : s.so > s.sc ? b.opponent : null;
+}
+function canSettle(b, s) {
+  if (b.status !== 'aktiv') return { ok: false, why: '' };
+  if (api.demo) return { ok: true, why: '' };
+  const from = fmt(addDays(pd(b.end_date), 1));
+  const after = today() > pd(b.end_date);
+  if (b.mode === 'solo') {
+    const reached = (b.solo_side === 'creator' ? s.c : s.o) >= +b.target;
+    return reached || after ? { ok: true } : { ok: false, why: `Abrechnen geht ab ${from} oder sobald das Ziel erreicht ist.` };
+  }
+  return after ? { ok: true } : { ok: false, why: `Abrechnen geht ab ${from}.` };
+}
+
+// ------------------------------------------------------------ Datenzugriff: Supabase
+function supaApi() {
+  if (!window.supabase || !window.supabase.createClient) throw new Error('Supabase konnte nicht geladen werden. Bitte Internetverbindung prüfen.');
+  const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+  const q = async p => { const { data, error } = await p; if (error) throw new Error(error.message); return data; };
+  const BET = '*, c:profiles!bets_creator_fkey(name), o:profiles!bets_opponent_fkey(name)';
+  let uid = null;
+  return {
+    demo: false,
+    async init(onChange) {
+      const { data } = await sb.auth.getSession();
+      uid = data.session ? data.session.user.id : null;
+      sb.auth.onAuthStateChange((ev, s) => { const n = s ? s.user.id : null; if (n !== uid) { uid = n; onChange(); } });
+      return uid;
+    },
+    uid: () => uid,
+    async email() { const { data } = await sb.auth.getUser(); return data.user ? data.user.email : ''; },
+    login: email => q(sb.auth.signInWithOtp({ email, options: { emailRedirectTo: baseUrl() } })),
+    async loginAnon() { const d = await q(sb.auth.signInAnonymously()); uid = d && d.user ? d.user.id : uid; return uid; },
+    async isAnon() { const { data } = await sb.auth.getUser(); return !!(data.user && data.user.is_anonymous); },
+    logout: () => q(sb.auth.signOut()),
+    getProfile: () => q(sb.from('profiles').select('id,name').eq('id', uid).maybeSingle()),
+    saveProfile: name => q(sb.from('profiles').upsert({ id: uid, name })),
+    listBets: () => q(sb.from('bets').select(BET).order('created_at', { ascending: false })),
+    getBet: id => q(sb.from('bets').select(BET).eq('id', id).maybeSingle()),
+    entries: id => q(sb.from('entries').select('*').eq('bet_id', id).order('created_at', { ascending: false })),
+    allEntries: ids => ids.length ? q(sb.from('entries').select('bet_id,user_id,amount,kind').in('bet_id', ids).eq('kind', 'fortschritt')) : Promise.resolve([]),
+    createBet: b => q(sb.from('bets').insert(b).select('id,invite_code').single()),
+    cancelBet: id => q(sb.from('bets').delete().eq('id', id)),
+    async getInvite(code) { const r = await q(sb.rpc('get_invite', { p_code: code })); return (r && r[0]) || null; },
+    join: code => q(sb.rpc('join_bet', { p_code: code })),
+    decline: code => q(sb.rpc('decline_bet', { p_code: code })),
+    addEntry: (bet_id, e) => q(sb.from('entries').insert({ bet_id, kind: e.kind, amount: e.amount ?? null, note: e.note || null })),
+    deleteEntry: id => q(sb.from('entries').delete().eq('id', id)),
+    settle: id => q(sb.rpc('settle_bet', { p_bet: id })),
+    debts: () => q(sb.from('debts').select('*, f:profiles!debts_from_user_fkey(name), t:profiles!debts_to_user_fkey(name), b:bets(title)').order('created_at', { ascending: false })),
+    markPaid: id => q(sb.rpc('mark_paid', { p_debt: id }))
+  };
+}
+
+// ------------------------------------------------------------ Datenzugriff: Demo (nur dieses Gerät)
+function demoApi() {
+  const K = 'wettegilt.demo.v1', ME = 'demo-me', RV = 'demo-marco';
+  const iso = ms => new Date(Date.now() - ms).toISOString(), D = 864e5;
+  const seed = () => ({
+    profile: { id: ME, name: 'Du' }, seq: 100,
+    bets: [
+      { id: 'b1', invite_code: 'demo1', template: 'km-duell', title: 'Wer läuft mehr Kilometer?', mode: 'duell', unit: 'km', target: null, end_date: ymd(addDays(today(), 12)), proof: 'Screenshot aus Strava oder Garmin', stake: '1 Abendessen', rules: ['Nur Laufen zählt, kein Rad', 'Laufband zählt', 'Handicap: Gewertet wird der Anteil am eigenen Schnitt (Ersteller 60 km, Gegner 40 km)'], solo_side: null, hc_type: 'prozent', base_creator: 60, base_opponent: 40, creator: ME, opponent: RV, status: 'aktiv', winner: null, created_at: iso(18 * D) },
+      { id: 'b2', invite_code: 'demo2', template: 'buecher', title: 'Bücher bis zum Stichtag', mode: 'solo', unit: 'Bücher', target: 3, end_date: ymd(addDays(today(), 40)), proof: 'Foto der letzten Seite', stake: '1 Kasten Bier', rules: ['Mindestens 150 Seiten pro Buch', 'Hörbücher zählen nicht'], solo_side: 'opponent', hc_type: 'keine', base_creator: null, base_opponent: null, creator: ME, opponent: RV, status: 'aktiv', winner: null, created_at: iso(20 * D) },
+      { id: 'b3', invite_code: 'demo3', template: 'liegestuetz', title: 'Wer schafft mehr Liegestütze?', mode: 'duell', unit: 'Liegestütze', target: null, end_date: ymd(addDays(today(), -20)), proof: 'Ehrenwort', stake: '1 Kasten Bier', rules: ['Nur saubere Wiederholungen'], solo_side: null, hc_type: 'keine', base_creator: null, base_opponent: null, creator: RV, opponent: ME, status: 'beendet', winner: ME, created_at: iso(40 * D) }
+    ],
+    entries: [
+      { id: 1, bet_id: 'b1', user_id: ME, kind: 'fortschritt', amount: 42.7, note: 'Drei Läufe diese Woche', created_at: iso(2 * D) },
+      { id: 2, bet_id: 'b1', user_id: RV, kind: 'fortschritt', amount: 35.2, note: null, created_at: iso(1 * D) },
+      { id: 3, bet_id: 'b1', user_id: RV, kind: 'spruch', amount: null, note: 'Kauf schon mal das Essen.', created_at: iso(5 * 3600e3) },
+      { id: 4, bet_id: 'b2', user_id: RV, kind: 'fortschritt', amount: 2, note: 'Buch 2 durch', created_at: iso(3 * D) },
+      { id: 5, bet_id: 'b3', user_id: ME, kind: 'fortschritt', amount: 640, note: null, created_at: iso(22 * D) },
+      { id: 6, bet_id: 'b3', user_id: RV, kind: 'fortschritt', amount: 590, note: null, created_at: iso(22 * D) }
+    ],
+    debts: [{ id: 7, bet_id: 'b3', from_user: RV, to_user: ME, what: '1 Kasten Bier', paid: false, created_at: iso(20 * D) }]
+  });
+  let S = null;
+  try { S = JSON.parse(store.get(K)); } catch (e) {}
+  if (!S || !Array.isArray(S.bets)) S = seed();
+  const save = () => store.set(K, JSON.stringify(S));
+  const nm = id => id === ME ? S.profile.name : id === RV ? 'Marco (Demo)' : '?';
+  const withNames = b => b ? { ...b, c: { name: nm(b.creator) }, o: b.opponent ? { name: nm(b.opponent) } : null } : null;
+  const wait = v => new Promise(r => setTimeout(() => r(v), 80));
+  const now = () => new Date().toISOString();
+  const find = id => S.bets.find(b => b.id === id);
+  return {
+    demo: true,
+    init: async () => ME,
+    uid: () => ME,
+    email: async () => 'demo@beispiel.de',
+    login: async () => {},
+    loginAnon: async () => ME,
+    isAnon: async () => false,
+    logout: async () => { S = seed(); save(); },
+    getProfile: async () => S.profile,
+    saveProfile: async name => { S.profile.name = name; save(); },
+    listBets: async () => wait(S.bets.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).map(withNames)),
+    getBet: async id => wait(withNames(find(id))),
+    entries: async id => wait(S.entries.filter(e => e.bet_id === id).sort((a, b) => b.created_at.localeCompare(a.created_at))),
+    allEntries: async ids => S.entries.filter(e => ids.includes(e.bet_id) && e.kind === 'fortschritt'),
+    createBet: async b => { const id = 'b' + (++S.seq), invite_code = 'demo' + S.seq; S.bets.push({ ...b, id, invite_code, creator: ME, opponent: null, status: 'offen', winner: null, created_at: now() }); save(); return { id, invite_code }; },
+    cancelBet: async id => { S.bets = S.bets.filter(b => b.id !== id); save(); },
+    getInvite: async code => { const b = S.bets.find(x => x.invite_code === code); return b ? { ...b, creator_name: nm(b.creator) } : null; },
+    join: async () => { throw new Error('Im Demo-Modus nimmt „Marco“ die Wette an. Öffne dazu die Wette.'); },
+    decline: async () => {},
+    demoAccept: async id => { const b = find(id); if (!b) return; b.opponent = RV; b.status = 'aktiv'; S.entries.push({ id: ++S.seq, bet_id: id, user_id: RV, kind: 'spruch', amount: null, note: 'Angenommen. Wette gilt!', created_at: now() }); save(); },
+    demoRival: async id => {
+      const b = find(id); if (!b || b.status !== 'aktiv') return;
+      if (b.mode === 'solo' && b.solo_side !== 'opponent') { S.entries.push({ id: ++S.seq, bet_id: id, user_id: RV, kind: 'spruch', amount: null, note: 'Das schaffst du nie.', created_at: now() }); save(); return; }
+      const amt = b.unit === 'km' ? Math.round((3 + Math.random() * 9) * 10) / 10 : b.mode === 'solo' ? 1 : Math.ceil(Math.random() * (b.unit === 'Schritte' ? 9000 : b.unit === 'Höhenmeter' ? 600 : 40));
+      S.entries.push({ id: ++S.seq, bet_id: id, user_id: RV, kind: 'fortschritt', amount: amt, note: null, created_at: now() }); save();
+    },
+    addEntry: async (bet_id, e) => { S.entries.push({ id: ++S.seq, bet_id, user_id: ME, kind: e.kind, amount: e.amount ?? null, note: e.note || null, created_at: now() }); save(); },
+    deleteEntry: async id => { S.entries = S.entries.filter(e => e.id !== id); save(); },
+    settle: async id => {
+      const b = find(id); const w = winnerOf(b, sums(b, S.entries.filter(e => e.bet_id === id)));
+      b.status = 'beendet'; b.winner = w; b.settled_at = now();
+      if (w) S.debts.push({ id: ++S.seq, bet_id: id, from_user: w === b.creator ? b.opponent : b.creator, to_user: w, what: b.stake, paid: false, created_at: now() });
+      save(); return w;
+    },
+    debts: async () => S.debts.slice().sort((a, b) => b.created_at.localeCompare(a.created_at)).map(d => ({ ...d, f: { name: nm(d.from_user) }, t: { name: nm(d.to_user) }, b: { title: (find(d.bet_id) || {}).title } })),
+    markPaid: async id => { const d = S.debts.find(x => x.id === id); if (d) { d.paid = true; d.paid_at = now(); } save(); }
+  };
+}
+
+// ------------------------------------------------------------ Oberfläche: Grundgerüst
+let api, me = null, quiet = false;
+const app = $('#app');
+const loading = () => { app.innerHTML = '<div class="loading"><span class="spin"></span></div>'; };
+let tt; const toast = x => { const t = $('#toast'); t.textContent = x; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 2600); };
+const sheet = (html, lock) => { const s = $('#sheet'); s.querySelector('.in').innerHTML = html; s.dataset.lock = lock ? '1' : ''; s.classList.add('on'); };
+const closeSheet = () => $('#sheet').classList.remove('on');
+const fail = e => { closeSheet(); toast(e && e.message ? e.message : 'Etwas ist schiefgelaufen.'); console.error(e); };
+const chrome = on => { $('#nav').hidden = !on; $('#me').hidden = !on; };
+const side = b => b.creator === me.id ? 'creator' : 'opponent';
+const myName = 'Du';
+const rivalName = b => (side(b) === 'creator' ? (b.o && b.o.name) : (b.c && b.c.name)) || 'Noch offen';
+const nameOf = (b, uid) => uid === me.id ? myName : uid === b.creator ? (b.c && b.c.name) || '?' : uid === b.opponent ? (b.o && b.o.name) || '?' : '?';
+const mine = (b, s) => side(b) === 'creator' ? { v: s.c, sc: s.sc } : { v: s.o, sc: s.so };
+const theirs = (b, s) => side(b) === 'creator' ? { v: s.o, sc: s.so } : { v: s.c, sc: s.sc };
+const soloIsMe = b => (b.solo_side === 'creator') === (side(b) === 'creator');
+const hasHc = b => b.mode === 'duell' && b.hc_type === 'prozent';
+const tag = b => (b.mode === 'duell' ? 'Duell' : 'Ziel-Wette') + (hasHc(b) ? ' <span class="tag hc">Handicap</span>' : '');
+
+function progress(b, s, big) {
+  if (b.mode === 'duell') {
+    const m = mine(b, s), t = theirs(b, s), mx = Math.max(m.sc, t.sc, 1);
+    const line = (n, x, cls) => `<div class="pl"><span>${esc(n)}</span><div class="bar"><i class="${cls}" style="width:${x.sc / mx * 100}%"></i></div><b>${n1(x.v)} ${esc(b.unit)}${hasHc(b) ? `<small>${n1(x.sc)} % vom Schnitt</small>` : ''}</b></div>`;
+    return `<div class="pr${big ? ' big' : ''}">${line(myName, m, 'a')}${b.opponent ? line(rivalName(b), t, 'b') : ''}</div>`;
+  }
+  const me_ = soloIsMe(b), v = me_ ? mine(b, s).v : theirs(b, s).v, pct = Math.min(100, v / b.target * 100);
+  return `<div class="pr${big ? ' big' : ''}"><div class="pl"><span>${esc(me_ ? myName : rivalName(b))}</span><div class="bar"><i class="${me_ ? 'a' : 'b'}" style="width:${pct}%"></i></div><b>${n1(v)} / ${n1(b.target)} ${esc(b.unit)}</b></div>${big && v >= b.target ? '<span class="goal">Ziel erreicht – jetzt kann abgerechnet werden.</span>' : ''}</div>`;
+}
+function record(bets) {
+  let w = 0, l = 0; const rivals = {};
+  bets.filter(b => b.status === 'beendet').forEach(b => {
+    const r = rivalName(b); rivals[r] = rivals[r] || { w: 0, l: 0, n: 0 }; rivals[r].n++;
+    if (b.winner === me.id) { w++; rivals[r].w++; } else if (b.winner) { l++; rivals[r].l++; }
+  });
+  return { w, l, rivals };
+}
+
+// ------------------------------------------------------------ Ansichten
+function vLogin(inv) {
+  chrome(false);
+  app.innerHTML = `<section class="hero"><h1>Einmal gesagt – Wette gilt.</h1><p class="mut">Wetten unter Freunden: fair geregelt, gemeinsam getrackt, sauber abgerechnet. Ohne Echtgeld, nur Ehre und Einsatz.</p></section>
+  ${inv ? `<div class="card"><span class="tag">Einladung</span><h3 style="margin:8px 0 4px">${esc(inv.creator_name)} fordert dich heraus</h3><p style="margin:0">${esc(inv.title)}</p><p class="mut small" style="margin:6px 0 0">Einsatz: ${esc(inv.stake)} · Ende: ${fmt(inv.end_date)}</p></div>` : ''}
+  <form id="quick" class="card"><h2>${inv ? 'Mitmachen' : 'Loslegen'}</h2><p class="mut small">Ohne E-Mail und ohne Passwort. Dein Konto bleibt in diesem Browser gespeichert.</p>
+  <label for="qname">Dein Name</label><input id="qname" maxlength="40" autocomplete="given-name" required placeholder="z. B. Christian">
+  <p class="err" id="qerr"></p><button class="btn red wide" type="submit">${inv ? 'Weiter zur Einladung' : 'Mit diesem Namen starten'}</button></form>
+  ${CFG.emailLogin ? `<details class="card rules"><summary>Lieber mit E-Mail anmelden</summary>
+  <form id="login"><p class="mut small" style="margin-top:0">Wir schicken dir einen Link. So kannst du die App auch auf mehreren Geräten nutzen.</p>
+  <label for="email">E-Mail-Adresse</label><input id="email" type="email" autocomplete="email" required placeholder="name@beispiel.de">
+  <p class="err" id="lerr"></p><button class="btn wide" type="submit">Anmelde-Link schicken</button></form></details>` : ''}`;
+}
+function vName() {
+  chrome(false);
+  app.innerHTML = `<form id="nameform" class="card"><h1>Wie sollen dich deine Freunde sehen?</h1><label for="nm">Dein Name</label><input id="nm" maxlength="40" autocomplete="given-name" placeholder="z. B. Christian" required><p class="err" id="nerr"></p><button class="btn red wide" type="submit">Los geht’s</button></form>`;
+}
+async function vInvite(code) {
+  chrome(true); loading();
+  const inv = await api.getInvite(code);
+  if (!inv) { app.innerHTML = `<h1>Einladung nicht gefunden</h1><p class="mut">Der Link ist ungültig oder die Wette wurde zurückgezogen.</p><a class="btn wide" href="#/">Zu meinen Wetten</a>`; store.del(PENDING); return; }
+  if (inv.creator === me.id) { store.del(PENDING); history.replaceState(null, '', baseUrl() + '#/wette/' + inv.id); return route(); }
+  if (inv.status !== 'offen') { store.del(PENDING); app.innerHTML = `<h1>Diese Einladung ist nicht mehr offen</h1><p class="mut">Sie wurde schon angenommen oder abgelehnt.</p><a class="btn wide" href="#/">Zu meinen Wetten</a>`; return; }
+  const who = inv.mode === 'solo' ? (inv.solo_side === 'opponent' ? 'Du musst es schaffen.' : `${esc(inv.creator_name)} muss es schaffen, du wettest dagegen.`) : 'Wer am Ende mehr hat, gewinnt.';
+  app.innerHTML = `<span class="tag">Einladung</span><h1>${esc(inv.creator_name)} fordert dich heraus</h1>
+  <div class="card"><h2>${esc(inv.title)}</h2><p>${who}${inv.mode === 'solo' ? ` Ziel: <b>${n1(inv.target)} ${esc(inv.unit)}</b>.` : ''}</p>
+  <div class="facts"><div><span>Ende</span><b>${fmt(inv.end_date)}</b></div><div><span>Nachweis</span><b>${esc(inv.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(inv.stake)}</b></div></div>
+  ${inv.hc_type === 'prozent' ? `<p class="small"><b>Handicap:</b> Gewertet wird der Anteil am eigenen Schnitt. ${esc(inv.creator_name)}: ${n1(inv.base_creator)} ${esc(inv.unit)}, du: ${n1(inv.base_opponent)} ${esc(inv.unit)}.</p>` : ''}
+  <b>Regeln</b><ul>${(inv.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>
+  <div class="two"><button class="btn ghost" data-act="decline" data-code="${esc(code)}">Ablehnen</button><button class="btn red" data-act="join" data-code="${esc(code)}">Wette gilt!</button></div>`;
+}
+async function vList() {
+  chrome(true); loading();
+  const bets = await api.listBets();
+  const ids = bets.filter(b => b.status !== 'abgelehnt').map(b => b.id);
+  const ents = await api.allEntries(ids);
+  const byBet = {}; ents.forEach(e => { (byBet[e.bet_id] = byBet[e.bet_id] || []).push(e); });
+  const rec = record(bets);
+  const card = b => {
+    const s = sums(b, byBet[b.id] || []), dl = daysLeft(b.end_date);
+    const right = b.status === 'offen' ? '<span class="tag wait">wartet auf Annahme</span>' : b.status === 'abgelehnt' ? '<span class="tag">abgelehnt</span>' : b.status === 'beendet' ? (b.winner ? (b.winner === me.id ? 'gewonnen' : 'verloren') : 'unentschieden') : (dl >= 0 ? `noch ${dl} Tage` : 'abrechnen');
+    return `<a class="card ch" href="#/wette/${esc(b.id)}"><div class="row"><span class="tag">${tag(b)}</span><span class="mut small">${right}</span></div><h3>${esc(b.title)}</h3><p class="mut" style="margin:0">gegen ${esc(rivalName(b))}</p>${b.status === 'aktiv' || b.status === 'beendet' ? progress(b, s, false) : ''}<p class="mut">Einsatz: ${esc(b.stake)}</p></a>`;
+  };
+  const act = bets.filter(b => b.status === 'aktiv'), open = bets.filter(b => b.status === 'offen' || b.status === 'abgelehnt'), done = bets.filter(b => b.status === 'beendet');
+  app.innerHTML = `<section class="board" aria-label="Deine Bilanz"><div class="vs"><div><span class="nm">Du</span><b class="a">${rec.w}</b></div><i>:</i><div><b class="b">${rec.l}</b><span class="nm">Gegner</span></div></div><p>Hallo ${esc(me.name)}. ${act.length ? `${act.length} ${act.length === 1 ? 'Wette läuft' : 'Wetten laufen'}.` : 'Zeit für eine Wette.'}</p></section>
+  <div class="row"><h2>Laufende Wetten</h2><button class="pill" data-act="reload">Aktualisieren</button></div>
+  ${act.length ? act.map(card).join('') : `<div class="card"><p style="margin:0">Noch keine laufende Wette. Such dir eine Vorlage aus und schick den Link an einen Freund.</p><a class="btn red wide" href="#/neu">Erste Wette starten</a></div>`}
+  ${open.length ? `<h3 class="sub">Einladungen</h3>${open.map(card).join('')}` : ''}
+  ${done.length ? `<h3 class="sub">Abgeschlossen</h3>${done.map(card).join('')}` : ''}`;
+}
+function vTemplates() {
+  chrome(true);
+  const cats = [...new Set(TPL.map(t => t.cat))];
+  app.innerHTML = `<h1>Neue Wette</h1><p class="mut">Such dir eine Vorlage aus. Regeln, Nachweis und Einsatz sind schon vorbereitet, du kannst alles anpassen.</p>
+  ${cats.map(c => `<h3 class="sub">${esc(c)}</h3><div class="tpls">${TPL.filter(t => t.cat === c).map(t => `<a class="tpl" href="#/neu/${esc(t.id)}"><span class="tag">${t.mode === 'duell' ? 'Duell' : 'Ziel-Wette'}</span><b>${esc(t.title)}</b><span>${t.mode === 'duell' ? `${t.days} Tage · ${esc(t.unit)}` : `${n1(t.target)} ${esc(t.unit)} in ${t.days} Tagen`}</span></a>`).join('')}</div>`).join('')}
+  <h3 class="sub">Etwas anderes</h3><div class="tpls"><a class="tpl own" href="#/neu/eigene"><b>Eigene Wette</b><span>Alles selbst festlegen</span></a></div>`;
+}
+function vConfigure(tid) {
+  chrome(true);
+  const own = tid === 'eigene';
+  const t = own ? { id: 'eigene', title: '', mode: 'duell', unit: '', days: 14, handicap: true, proof: 'Ehrenwort', stake: '1 Runde Bier', rules: [] } : TPL.find(x => x.id === tid);
+  if (!t) { location.hash = '#/neu'; return; }
+  const end = ymd(addDays(today(), t.days));
+  app.innerHTML = `<a class="back" href="#/neu">‹ Vorlagen</a><h1>${own ? 'Eigene Wette' : esc(t.title)}</h1>
+  <form id="cfg" class="card" data-tid="${esc(t.id)}">
+  <label for="c-title">Titel</label><input id="c-title" maxlength="120" required value="${esc(t.title)}" placeholder="z. B. Wer macht mehr Klimmzüge?">
+  ${own ? `<label for="c-mode">Art</label><select id="c-mode"><option value="duell">Duell – wer hat am Ende mehr?</option><option value="solo">Ziel-Wette – schafft es eine Person?</option></select>
+  <label for="c-unit">Was wird gezählt?</label><input id="c-unit" maxlength="30" required placeholder="z. B. Klimmzüge, km, Tage">` : ''}
+  <div id="c-solo"${t.mode === 'solo' ? '' : ' hidden'}><label for="c-who">Wer muss es schaffen?</label><select id="c-who"><option value="creator">Ich</option><option value="opponent">Mein Gegner</option></select>
+  <label for="c-target">Ziel${own ? '' : ` (${esc(t.unit)})`}</label><input id="c-target" type="number" inputmode="decimal" step="any" min="0" value="${t.target ?? ''}"></div>
+  <label for="c-end">Ende (letzter Tag, der zählt)</label><input id="c-end" type="date" required value="${end}" min="${ymd(today())}">
+  <label for="c-proof">Nachweis</label><input id="c-proof" maxlength="80" value="${esc(t.proof)}">
+  ${t.handicap ? `<div class="hcbox" id="c-hcbox"${t.mode === 'duell' ? '' : ' hidden'}><label class="check"><input type="checkbox" id="c-hc"> Handicap: Ungleich starke Gegner ausgleichen</label>
+  <p class="mut small" style="margin:6px 0 0">Gewertet wird dann, wie viel Prozent des eigenen Schnitts jeder schafft.</p>
+  <div class="pair" id="c-hcvals" hidden><div><label for="c-bc">Dein Schnitt im Zeitraum</label><input id="c-bc" type="number" inputmode="decimal" step="any" min="0" placeholder="z. B. 60"></div><div><label for="c-bo">Schnitt deines Gegners</label><input id="c-bo" type="number" inputmode="decimal" step="any" min="0" placeholder="z. B. 40"></div></div></div>` : ''}
+  <label for="c-stake">Einsatz</label><input id="c-stake" maxlength="80" required value="${esc(t.stake)}">
+  <div class="chips">${STAKES.map((s, i) => `<button type="button" class="chip" data-act="stake" data-i="${i}">${esc(s)}</button>`).join('')}</div>
+  <label for="c-rules">Regeln (eine pro Zeile)</label><textarea id="c-rules" rows="4" maxlength="800">${esc(t.rules.join('\n'))}</textarea>
+  <p class="err" id="cerr"></p><button class="btn red wide" type="submit">Wette anlegen und Freund einladen</button></form>`;
+}
+async function vBet(id) {
+  chrome(true); loading();
+  const b = await api.getBet(id);
+  if (!b) { app.innerHTML = `<h1>Wette nicht gefunden</h1><p class="mut">Vielleicht wurde sie zurückgezogen.</p><a class="btn wide" href="#/">Zu meinen Wetten</a>`; return; }
+  const es = await api.entries(id), s = sums(b, es), live = b.status === 'aktiv', st = canSettle(b, s);
+  const canLog = live && (b.mode === 'duell' || soloIsMe(b));
+  const m = mine(b, s), t = theirs(b, s);
+  const leadTxt = b.mode === 'duell' && live && b.opponent ? (m.sc === t.sc ? 'Gleichstand' : `In Führung${hasHc(b) ? ' (mit Handicap)' : ''}: <b style="color:var(--${m.sc > t.sc ? 'a' : 'b'})">${esc(m.sc > t.sc ? myName : rivalName(b))}</b>`) : '';
+  const who = b.mode === 'solo' ? `${soloIsMe(b) ? 'Du musst' : esc(rivalName(b)) + ' muss'} das Ziel schaffen, ${soloIsMe(b) ? esc(rivalName(b)) + ' wettet' : 'du wettest'} dagegen.` : '';
+  const link = inviteLink(b.invite_code), share = `${me.name} fordert dich heraus: ${b.title} – Einsatz: ${b.stake}. Wette gilt? ${link}`;
+  app.innerHTML = `<a class="back" href="#/">‹ Alle Wetten</a><div><span class="tag">${tag(b)}</span></div><h1>${esc(b.title)}</h1>
+  <p class="mut" style="margin:0">Du gegen ${esc(rivalName(b))}</p>
+  ${b.status === 'offen' ? `<div class="card"><h3>Lade deinen Gegner ein</h3><p class="mut small">Schick diesen Link. Wer ihn öffnet, meldet sich an und nimmt die Wette an.</p>
+    <div class="linkbox"><input id="ilink" readonly value="${esc(link)}" aria-label="Einladungslink"><button class="btn" data-act="copy">Kopieren</button></div>
+    <a class="btn blue wide" href="https://wa.me/?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Per WhatsApp schicken</a>
+    ${api.demo ? `<button class="btn ghost wide" data-act="demoAccept" data-id="${esc(b.id)}">Demo: Marco nimmt an</button>` : ''}
+    <button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette zurückziehen</button></div>` : ''}
+  ${b.status === 'abgelehnt' ? `<div class="card warn"><p style="margin:0">Die Einladung wurde abgelehnt.</p><button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette löschen</button></div>` : ''}
+  <div class="facts"><div><span>Ende</span><b>${fmt(b.end_date)}</b></div><div><span>Nachweis</span><b>${esc(b.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(b.stake)}</b></div></div>
+  ${b.status !== 'offen' && b.status !== 'abgelehnt' ? progress(b, s, true) : ''}
+  ${leadTxt ? `<p style="margin:0">${leadTxt}</p>` : ''}${who ? `<p class="mut">${who}</p>` : ''}
+  <details class="rules"><summary>Regeln (${(b.rules || []).length})</summary><ul>${(b.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
+  ${b.status === 'beendet' ? `<div class="card"><h3>${b.winner ? (b.winner === me.id ? 'Du hast gewonnen!' : esc(rivalName(b)) + ' hat gewonnen.') : 'Unentschieden'}</h3><p style="margin:6px 0 0">${b.winner ? (b.winner === me.id ? esc(rivalName(b)) + ' schuldet dir' : 'Du schuldest ' + esc(rivalName(b))) + ': <b>' + esc(b.stake) + '</b>' : 'Kein Einsatz fällig.'}</p><a class="btn ghost wide" href="#/bilanz">Zur Bilanz</a></div>` : ''}
+  ${canLog ? `<form class="card" id="entry"><h3>Fortschritt eintragen</h3><label for="amt">Menge (${esc(b.unit)})</label><input id="amt" type="number" inputmode="decimal" step="any" min="0" placeholder="z. B. 5">
+    <label for="note">Notiz</label><input id="note" maxlength="200" placeholder="optional, z. B. Link zum Screenshot"><p class="err" id="eerr"></p><button class="btn wide" type="submit">Eintragen</button></form>` : ''}
+  ${live && api.demo ? `<button class="btn ghost wide" data-act="demoRival" data-id="${esc(b.id)}">Demo: Marco trägt etwas ein</button>` : ''}
+  ${live ? `<h3 class="sub">Verlauf</h3><div class="chips">${['Kauf schon mal den Einsatz.', 'Das holst du nie auf.', 'Respekt. Reicht aber nicht.'].map(x => `<button class="chip" data-act="talk" data-t="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <form id="talk" class="linkbox"><input id="talkin" maxlength="200" placeholder="Spruch schreiben …" aria-label="Spruch"><button class="btn" type="submit">Senden</button></form>` : '<h3 class="sub">Verlauf</h3>'}
+  <ul class="feed">${es.length ? es.map(e => { const own = e.user_id === me.id; return `<li><i class="dot ${own ? 'a' : 'b'}"></i><div><b>${esc(nameOf(b, e.user_id))}</b> ${e.kind === 'fortschritt' ? `+${n1(e.amount)} ${esc(b.unit)}${e.note ? ' · ' + esc(e.note) : ''}` : '„' + esc(e.note) + '“'}<span class="mut small"> · ${when(e.created_at)}</span>${own && live ? ` <button class="del" data-act="delEntry" data-id="${esc(e.id)}">löschen</button>` : ''}</div></li>`; }).join('') : '<li class="mut">Noch nichts passiert.</li>'}</ul>
+  ${live ? `<button class="btn ${st.ok ? 'red' : 'ghost'} wide" data-act="settleAsk" data-id="${esc(b.id)}"${st.ok ? '' : ' disabled'}>Jetzt abrechnen</button>${st.why ? `<p class="mut small">${esc(st.why)}</p>` : ''}${api.demo ? '<p class="mut small">Im Demo-Modus geht Abrechnen jederzeit.</p>' : ''}` : ''}`;
+}
+async function vLedger() {
+  chrome(true); loading();
+  const [bets, debts] = await Promise.all([api.listBets(), api.debts()]);
+  const rec = record(bets), open = debts.filter(d => !d.paid), paid = debts.filter(d => d.paid);
+  const done = bets.filter(b => b.status === 'beendet').sort((a, b) => String(b.settled_at || b.created_at).localeCompare(String(a.settled_at || a.created_at)));
+  const tot = rec.w + rec.l, quote = tot ? Math.round(rec.w / tot * 100) : 0;
+  const top = Object.entries(rec.rivals).sort((a, b) => b[1].n - a[1].n)[0];
+  app.innerHTML = `${top ? `<section class="board" aria-label="Erzrivale"><div class="vs"><div><span class="nm">Du</span><b class="a">${top[1].w}</b></div><i>:</i><div><b class="b">${top[1].l}</b><span class="nm">${esc(top[0])}</span></div></div><p>Dein Erzrivale</p></section>` : '<h1>Bilanz</h1>'}
+  <div class="stats"><div class="stat"><b>${done.length}</b><span>abgeschlossene Wetten</span></div><div class="stat"><b>${quote} %</b><span>Siegquote</span></div></div>
+  <h2 class="sub">Offene Einsätze</h2>
+  ${open.length ? open.map(d => `<div class="card debt"><div><b>${d.from_user === me.id ? 'Du schuldest ' + esc(d.t && d.t.name) : esc(d.f && d.f.name) + ' schuldet dir'}</b> ${esc(d.what)}<p class="mut">aus: ${esc(d.b && d.b.title)}</p></div><button class="btn" data-act="paid" data-id="${esc(d.id)}">Eingelöst</button></div>`).join('') : '<div class="card mut">Alles beglichen.</div>'}
+  ${Object.keys(rec.rivals).length > 1 ? `<h3 class="sub">Gegen wen</h3><ul class="hist">${Object.entries(rec.rivals).map(([n, r]) => `<li><span class="d">${r.n} Wetten</span><span>${esc(n)}</span><span>${r.w}:${r.l}</span></li>`).join('')}</ul>` : ''}
+  <h3 class="sub">Ewige Bilanz</h3>${done.length ? `<ul class="hist">${done.map(b => `<li><span class="d">${fmtS(b.settled_at || b.created_at)}</span><a href="#/wette/${esc(b.id)}">${esc(b.title)}</a><span class="${b.winner === me.id ? 'w' : b.winner ? 'l' : ''}">${b.winner === me.id ? 'Sieg' : b.winner ? 'Niederlage' : 'Remis'}</span></li>`).join('')}</ul>` : '<p class="mut">Noch keine abgeschlossene Wette.</p>'}
+  ${paid.length ? `<p class="mut small">${paid.length} ${paid.length === 1 ? 'Einsatz' : 'Einsätze'} schon eingelöst.</p>` : ''}`;
+}
+async function vProfile() {
+  chrome(true);
+  const anon = await api.isAnon(), email = anon ? '' : await api.email();
+  app.innerHTML = `<a class="back" href="#/">‹ Zurück</a><h1>Profil</h1><form id="nameform" class="card"><label for="nm">Dein Name</label><input id="nm" maxlength="40" required value="${esc(me.name)}"><p class="err" id="nerr"></p><button class="btn wide" type="submit">Speichern</button></form>
+  ${anon ? `<div class="card warn"><p style="margin:0">Dein Konto hängt an diesem Browser. Wenn du die Browserdaten löschst oder dich abmeldest, kommst du nicht mehr an deine Wetten.</p></div>` : `<p class="mut small">Angemeldet als ${esc(email)}</p>`}
+  ${anon ? '' : `<button class="btn ghost wide" data-act="logout">${api.demo ? 'Demo zurücksetzen' : 'Abmelden'}</button>`}`;
+}
+
+// ------------------------------------------------------------ Routing und Start
+function setNav(h) { document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.go === h || (h.startsWith('#/wette') && b.dataset.go === '#/') || (h.startsWith('#/neu') && b.dataset.go === '#/neu'))); }
+async function route() {
+  let h = location.hash || '#/';
+  if (!h.startsWith('#/')) h = '#/';
+  setNav(h); window.scrollTo(0, 0);
+  try {
+    if (h === '#/neu') vTemplates();
+    else if (h.startsWith('#/neu/')) vConfigure(decodeURIComponent(h.slice(6)));
+    else if (h.startsWith('#/wette/')) await vBet(decodeURIComponent(h.slice(8)));
+    else if (h === '#/bilanz') await vLedger();
+    else if (h === '#/profil') await vProfile();
+    else await vList();
+  } catch (e) { app.innerHTML = `<div class="card warn"><p style="margin:0">${esc(e.message || 'Fehler beim Laden.')}</p><button class="btn wide" data-act="reload">Nochmal versuchen</button></div>`; console.error(e); }
+}
+async function start() {
+  try {
+    const fromUrl = new URLSearchParams(location.search).get('einladung');
+    const code = fromUrl || store.get(PENDING);
+    if (fromUrl) store.set(PENDING, fromUrl);
+    if (!api.uid()) { let inv = null; if (code) { try { inv = await api.getInvite(code); } catch (e) {} } return vLogin(inv); }
+    me = await api.getProfile();
+    if (!me) return vName();
+    if (code && !api.demo) return await vInvite(code);
+    store.del(PENDING);
+    route();
+  } catch (e) { app.innerHTML = `<div class="card warn"><p style="margin:0">${esc(e.message)}</p><button class="btn wide" data-act="reload">Nochmal versuchen</button></div>`; console.error(e); }
+}
+
+// ------------------------------------------------------------ Aktionen
+const reload = () => (me ? route() : start());
+const A = {
+  reload,
+  profile: () => { location.hash = '#/profil'; },
+  copy: async () => { const v = $('#ilink').value; try { await navigator.clipboard.writeText(v); toast('Link kopiert'); } catch (e) { $('#ilink').select(); toast('Bitte Link markieren und kopieren'); } },
+  stake: d => { $('#c-stake').value = STAKES[+d.i]; },
+  talk: async d => { try { await api.addEntry(currentBet(), { kind: 'spruch', note: d.t }); route(); } catch (e) { fail(e); } },
+  join: async d => {
+    sheet('<span class="spin"></span><h2>Wette wird angenommen …</h2>', true);
+    try { const id = await api.join(d.code); store.del(PENDING); closeSheet(); history.replaceState(null, '', baseUrl() + '#/wette/' + id); route(); toast('Wette gilt!'); } catch (e) { fail(e); }
+  },
+  decline: async d => { try { await api.decline(d.code); store.del(PENDING); history.replaceState(null, '', baseUrl() + '#/'); route(); toast('Einladung abgelehnt'); } catch (e) { fail(e); } },
+  cancel: d => sheet(`<h2>Wette wirklich löschen?</h2><p class="mut">Der Einladungslink funktioniert danach nicht mehr.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="cancelDo" data-id="${esc(d.id)}">Löschen</button></div>`),
+  cancelDo: async d => { try { await api.cancelBet(d.id); closeSheet(); location.hash = '#/'; toast('Wette gelöscht'); } catch (e) { fail(e); } },
+  demoAccept: async d => { await api.demoAccept(d.id); route(); toast('Marco hat angenommen. Wette gilt!'); },
+  demoRival: async d => { await api.demoRival(d.id); route(); },
+  delEntry: d => sheet(`<h2>Eintrag löschen?</h2><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="delEntryDo" data-id="${esc(d.id)}">Löschen</button></div>`),
+  delEntryDo: async d => { try { await api.deleteEntry(api.demo ? +d.id : d.id); closeSheet(); route(); } catch (e) { fail(e); } },
+  settleAsk: d => sheet(`<h2>Jetzt abrechnen?</h2><p class="mut">Der Stand wird eingefroren und der Gewinner festgestellt. Das lässt sich nicht rückgängig machen.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="settle" data-id="${esc(d.id)}">Abrechnen</button></div>`),
+  settle: async d => {
+    sheet('<span class="spin"></span><h2>Wird abgerechnet …</h2>', true);
+    try {
+      const w = await api.settle(d.id); const b = await api.getBet(d.id);
+      sheet(`<div class="win ${w ? (w === me.id ? 'a' : 'b') : ''}">${w ? esc(w === me.id ? 'Sieg!' : rivalName(b)) : 'Remis'}</div><h2>${w ? (w === me.id ? 'Du hast gewonnen.' : esc(rivalName(b)) + ' hat gewonnen.') : 'Kein Sieger.'}</h2><p>${w ? (w === me.id ? esc(rivalName(b)) + ' schuldet dir' : 'Du schuldest ' + esc(rivalName(b))) + ': <strong>' + esc(b.stake) + '</strong>' : 'Bei Gleichstand wird kein Einsatz fällig.'}</p><div class="two"><button class="btn ghost" data-act="close">Schließen</button><a class="btn" href="#/bilanz">Zur Bilanz</a></div>`);
+      route();
+    } catch (e) { fail(e); }
+  },
+  paid: async d => { try { await api.markPaid(+d.id); route(); toast('Eingelöst. Schuld beglichen.'); } catch (e) { fail(e); } },
+  logout: async () => { try { await api.logout(); me = null; location.hash = '#/'; start(); } catch (e) { fail(e); } },
+  close: closeSheet
+};
+const currentBet = () => decodeURIComponent((location.hash || '').replace('#/wette/', ''));
+
+document.addEventListener('click', e => {
+  const s = $('#sheet'); if (e.target === s && !s.dataset.lock) { closeSheet(); return; }
+  if (e.target.closest('#sheet a')) closeSheet();
+  const g = e.target.closest('[data-go]'); if (g) { location.hash = g.dataset.go; return; }
+  const b = e.target.closest('[data-act]'); if (b && A[b.dataset.act]) { e.preventDefault(); A[b.dataset.act](b.dataset); }
+});
+document.addEventListener('change', e => {
+  const id = e.target.id;
+  if (id === 'c-mode') { const solo = e.target.value === 'solo'; $('#c-solo').hidden = !solo; const hb = $('#c-hcbox'); if (hb) hb.hidden = solo; }
+  if (id === 'c-hc') $('#c-hcvals').hidden = !e.target.checked;
+});
+document.addEventListener('submit', async e => {
+  e.preventDefault(); const id = e.target.id;
+  if (id === 'quick') {
+    const name = $('#qname').value.trim(), btn = e.target.querySelector('button');
+    if (!name) { $('#qerr').textContent = 'Bitte einen Namen eingeben.'; return; }
+    btn.disabled = true; quiet = true;
+    try { await api.loginAnon(); await api.saveProfile(name); me = await api.getProfile(); quiet = false; start(); }
+    catch (err) { quiet = false; btn.disabled = false; $('#qerr').textContent = /anonymous/i.test(err.message) ? 'Die Anmeldung ohne E-Mail ist in Supabase noch nicht eingeschaltet (siehe README).' : err.message; }
+  }
+  if (id === 'login') {
+    const email = $('#email').value.trim(), btn = e.target.querySelector('button');
+    if (!/^\S+@\S+\.\S+$/.test(email)) { $('#lerr').textContent = 'Bitte eine gültige E-Mail-Adresse eingeben.'; return; }
+    btn.disabled = true;
+    try { await api.login(email); e.target.innerHTML = `<h2>Schau in dein Postfach</h2><p>Wir haben einen Anmelde-Link an <b>${esc(email)}</b> geschickt. Öffne ihn auf diesem Gerät.</p><p class="mut small">Nichts angekommen? Schau im Spam-Ordner nach oder lade die Seite neu und versuch es noch einmal.</p>`; }
+    catch (err) { btn.disabled = false; $('#lerr').textContent = err.message; }
+  }
+  if (id === 'nameform') {
+    const name = $('#nm').value.trim(); if (!name) { $('#nerr').textContent = 'Bitte einen Namen eingeben.'; return; }
+    try { await api.saveProfile(name); me = await api.getProfile(); toast('Gespeichert'); if (location.hash === '#/profil') route(); else start(); } catch (err) { $('#nerr').textContent = err.message; }
+  }
+  if (id === 'cfg') {
+    const tid = e.target.dataset.tid, own = tid === 'eigene', t = own ? null : TPL.find(x => x.id === tid);
+    const mode = own ? $('#c-mode').value : t.mode, unit = own ? $('#c-unit').value.trim() : t.unit;
+    const title = $('#c-title').value.trim(), end = $('#c-end').value, stake = $('#c-stake').value.trim();
+    const target = parseFloat($('#c-target').value), hcOn = mode === 'duell' && $('#c-hc') && $('#c-hc').checked;
+    const bc = parseFloat(($('#c-bc') || {}).value), bo = parseFloat(($('#c-bo') || {}).value);
+    let err = '';
+    if (!title) err = 'Bitte einen Titel eingeben.';
+    else if (!unit) err = 'Bitte angeben, was gezählt wird.';
+    else if (!end || pd(end) < today()) err = 'Das Ende darf nicht in der Vergangenheit liegen.';
+    else if (mode === 'solo' && !(target > 0)) err = 'Bitte ein Ziel größer als 0 angeben.';
+    else if (hcOn && !(bc > 0 && bo > 0)) err = 'Für das Handicap braucht es den Schnitt von beiden.';
+    else if (!stake) err = 'Bitte einen Einsatz festlegen.';
+    if (err) { $('#cerr').textContent = err; return; }
+    const rules = $('#c-rules').value.split('\n').map(x => x.trim()).filter(Boolean).slice(0, 12);
+    if (hcOn) rules.push(`Handicap: Gewertet wird der Anteil am eigenen Schnitt (Ersteller ${n1(bc)} ${unit}, Gegner ${n1(bo)} ${unit})`);
+    const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      const r = await api.createBet({ template: tid, title, mode, unit, target: mode === 'solo' ? target : null, end_date: end, proof: $('#c-proof').value.trim() || 'Ehrenwort', stake, rules, solo_side: mode === 'solo' ? $('#c-who').value : null, hc_type: hcOn ? 'prozent' : 'keine', base_creator: hcOn ? bc : null, base_opponent: hcOn ? bo : null });
+      location.hash = '#/wette/' + r.id; toast('Wette angelegt. Jetzt Gegner einladen!');
+    } catch (er) { btn.disabled = false; $('#cerr').textContent = er.message; }
+  }
+  if (id === 'entry') {
+    const v = parseFloat(String($('#amt').value).replace(',', '.'));
+    if (!(v > 0)) { $('#eerr').textContent = 'Bitte eine Menge größer als 0 eingeben.'; return; }
+    try { await api.addEntry(currentBet(), { kind: 'fortschritt', amount: v, note: $('#note').value.trim() }); toast('Eingetragen'); route(); } catch (er) { $('#eerr').textContent = er.message; }
+  }
+  if (id === 'talk') {
+    const v = $('#talkin').value.trim(); if (!v) return;
+    try { await api.addEntry(currentBet(), { kind: 'spruch', note: v }); route(); } catch (er) { fail(er); }
+  }
+});
+window.addEventListener('hashchange', () => { closeSheet(); if (me) route(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me && !$('#sheet').classList.contains('on') && !document.activeElement.matches('input,textarea,select')) route(); });
+
+(async () => {
+  $('#demo').hidden = !DEMO;
+  try { api = DEMO ? demoApi() : supaApi(); await api.init(() => { if (!quiet) { me = null; start(); } }); start(); }
+  catch (e) { app.innerHTML = `<div class="card warn"><p style="margin:0">${esc(e.message)}</p></div>`; console.error(e); }
+})();
+})();

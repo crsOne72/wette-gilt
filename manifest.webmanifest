@@ -1,0 +1,14 @@
+{
+  "name": "Wette gilt.",
+  "short_name": "Wette gilt",
+  "description": "Wetten und Challenges unter Freunden – fair geregelt, getrackt und abgerechnet.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#141416",
+  "lang": "de",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
