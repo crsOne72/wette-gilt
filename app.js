@@ -62,7 +62,8 @@ function canSettle(b, s) {
 // ------------------------------------------------------------ Datenzugriff: Supabase
 function supaApi() {
   if (!window.supabase || !window.supabase.createClient) throw new Error('Supabase konnte nicht geladen werden. Bitte Internetverbindung prüfen.');
-  const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+  const url = String(CFG.supabaseUrl).trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
+  const sb = window.supabase.createClient(url, String(CFG.supabaseAnonKey).trim());
   const q = async p => { const { data, error } = await p; if (error) throw new Error(error.message); return data; };
   const BET = '*, c:profiles!bets_creator_fkey(name), o:profiles!bets_opponent_fkey(name)';
   let uid = null;
