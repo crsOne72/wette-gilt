@@ -198,6 +198,13 @@ function progress(b, s, big) {
   const me_ = soloIsMe(b), v = me_ ? mine(b, s).v : theirs(b, s).v, pct = Math.min(100, v / b.target * 100);
   return `<div class="pr${big ? ' big' : ''}"><div class="pl"><span>${esc(me_ ? myName : rivalName(b))}</span><div class="bar"><i class="${me_ ? 'a' : 'b'}" style="width:${pct}%"></i></div><b>${n1(v)} / ${n1(b.target)} ${esc(b.unit)}</b></div>${big && v >= b.target ? '<span class="goal">Ziel erreicht – jetzt kann abgerechnet werden.</span>' : ''}</div>`;
 }
+function bands(b, s) {
+  const m = mine(b, s), t = theirs(b, s), tot = m.sc + t.sc, pct = tot > 0 ? Math.max(6, Math.min(94, m.sc / tot * 100)) : 50;
+  const val = x => hasHc(b) ? n1(x.sc) + ' %' : n1(x.v);
+  const sub = x => hasHc(b) ? `${n1(x.v)} ${esc(b.unit)} · vom eigenen Schnitt` : esc(b.unit);
+  return `<section class="bands" aria-label="Spielstand"><div class="band a"><span>${esc(myName)}<small>${sub(m)}</small></span><b>${val(m)}</b></div><div class="band b"><span>${esc(rivalName(b))}<small>${sub(t)}</small></span><b>${val(t)}</b></div></section>
+  <div class="tug" role="img" aria-label="Anteil am Spielstand"><i class="a" style="width:${pct}%"></i><i class="b"></i></div>`;
+}
 function record(bets) {
   let w = 0, l = 0; const rivals = {};
   bets.filter(b => b.status === 'beendet').forEach(b => {
@@ -251,7 +258,8 @@ async function vList() {
     return `<a class="card ch" href="#/wette/${esc(b.id)}"><div class="row"><span class="tag">${tag(b)}</span><span class="mut small">${right}</span></div><h3>${esc(b.title)}</h3><p class="mut" style="margin:0">gegen ${esc(rivalName(b))}</p>${b.status === 'aktiv' || b.status === 'beendet' ? progress(b, s, false) : ''}<p class="mut">Einsatz: ${esc(b.stake)}</p></a>`;
   };
   const act = bets.filter(b => b.status === 'aktiv'), open = bets.filter(b => b.status === 'offen' || b.status === 'abgelehnt'), done = bets.filter(b => b.status === 'beendet');
-  app.innerHTML = `<section class="board" aria-label="Deine Bilanz"><div class="vs"><div><span class="nm">Du</span><b class="a">${rec.w}</b></div><i>:</i><div><b class="b">${rec.l}</b><span class="nm">Gegner</span></div></div><p>Hallo ${esc(me.name)}. ${act.length ? `${act.length} ${act.length === 1 ? 'Wette läuft' : 'Wetten laufen'}.` : 'Zeit für eine Wette.'}</p></section>
+  const wl = rec.w + rec.l ? rec.w / (rec.w + rec.l) * 100 : 50;
+  app.innerHTML = `<section class="board" aria-label="Deine Bilanz"><div class="vs"><div><span class="nm">Du</span><b class="a">${rec.w}</b></div><i>:</i><div><b class="b">${rec.l}</b><span class="nm">Gegner</span></div></div><div class="tug" role="img" aria-label="Siege gegen Niederlagen"><i class="a" style="width:${Math.max(6, Math.min(94, wl))}%"></i><i class="b"></i></div><p>Hallo ${esc(me.name)}. ${act.length ? `${act.length} ${act.length === 1 ? 'Wette läuft' : 'Wetten laufen'}.` : 'Zeit für eine Wette.'}</p></section>
   <div class="row"><h2>Laufende Wetten</h2><button class="pill" data-act="reload">Aktualisieren</button></div>
   ${act.length ? act.map(card).join('') : `<div class="card"><p style="margin:0">Noch keine laufende Wette. Such dir eine Vorlage aus und schick den Link an einen Freund.</p><a class="btn red wide" href="#/neu">Erste Wette starten</a></div>`}
   ${open.length ? `<h3 class="sub">Einladungen</h3>${open.map(card).join('')}` : ''}
@@ -294,7 +302,7 @@ async function vBet(id) {
   const es = await api.entries(id), s = sums(b, es), live = b.status === 'aktiv', st = canSettle(b, s);
   const canLog = live && (b.mode === 'duell' || soloIsMe(b));
   const m = mine(b, s), t = theirs(b, s);
-  const leadTxt = b.mode === 'duell' && live && b.opponent ? (m.sc === t.sc ? 'Gleichstand' : `In Führung${hasHc(b) ? ' (mit Handicap)' : ''}: <b style="color:var(--${m.sc > t.sc ? 'a' : 'b'})">${esc(m.sc > t.sc ? myName : rivalName(b))}</b>`) : '';
+  const leadTxt = b.mode === 'duell' && live && b.opponent ? (m.sc === t.sc ? 'Gleichstand. Jetzt zählt jeder Eintrag.' : m.sc > t.sc ? `Du liegst vorn${hasHc(b) ? ', mit Handicap gerechnet' : ''}. Halt das Tempo.` : `${esc(rivalName(b))} liegt vorn${hasHc(b) ? ', mit Handicap gerechnet' : ''}. Zeit nachzulegen.`) : '';
   const who = b.mode === 'solo' ? `${soloIsMe(b) ? 'Du musst' : esc(rivalName(b)) + ' muss'} das Ziel schaffen, ${soloIsMe(b) ? esc(rivalName(b)) + ' wettet' : 'du wettest'} dagegen.` : '';
   const link = inviteLink(b.invite_code), share = `${me.name} fordert dich heraus: ${b.title} – Einsatz: ${b.stake}. Wette gilt? ${link}`;
   app.innerHTML = `<a class="back" href="#/">‹ Alle Wetten</a><div><span class="tag">${tag(b)}</span></div><h1>${esc(b.title)}</h1>
@@ -306,10 +314,10 @@ async function vBet(id) {
     <button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette zurückziehen</button></div>` : ''}
   ${b.status === 'abgelehnt' ? `<div class="card warn"><p style="margin:0">Die Einladung wurde abgelehnt.</p><button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette löschen</button></div>` : ''}
   <div class="facts"><div><span>Ende</span><b>${fmt(b.end_date)}</b></div><div><span>Nachweis</span><b>${esc(b.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(b.stake)}</b></div></div>
-  ${b.status !== 'offen' && b.status !== 'abgelehnt' ? progress(b, s, true) : ''}
-  ${leadTxt ? `<p style="margin:0">${leadTxt}</p>` : ''}${who ? `<p class="mut">${who}</p>` : ''}
+  ${b.status !== 'offen' && b.status !== 'abgelehnt' ? (b.mode === 'duell' && b.opponent ? bands(b, s) : progress(b, s, true)) : ''}
+  ${leadTxt ? `<p class="say" style="margin-top:14px">${leadTxt}</p>` : ''}${who ? `<p class="mut">${who}</p>` : ''}
   <details class="rules"><summary>Regeln (${(b.rules || []).length})</summary><ul>${(b.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
-  ${b.status === 'beendet' ? `<div class="card"><h3>${b.winner ? (b.winner === me.id ? 'Du hast gewonnen!' : esc(rivalName(b)) + ' hat gewonnen.') : 'Unentschieden'}</h3><p style="margin:6px 0 0">${b.winner ? (b.winner === me.id ? esc(rivalName(b)) + ' schuldet dir' : 'Du schuldest ' + esc(rivalName(b))) + ': <b>' + esc(b.stake) + '</b>' : 'Kein Einsatz fällig.'}</p><a class="btn ghost wide" href="#/bilanz">Zur Bilanz</a></div>` : ''}
+  ${b.status === 'beendet' ? `<div class="result ${b.winner ? (b.winner === me.id ? '' : 'lost') : 'draw'}"><div class="big">${b.winner ? (b.winner === me.id ? 'Sieg.' : 'Verloren.') : 'Remis.'}</div><p>${b.winner ? (b.winner === me.id ? esc(rivalName(b)) + ' schuldet dir' : 'Du schuldest ' + esc(rivalName(b))) + ': <b>' + esc(b.stake) + '</b>' : 'Kein Einsatz fällig.'}</p><a class="btn wide" href="#/bilanz">Zur Bilanz</a></div>` : ''}
   ${canLog ? `<form class="card" id="entry"><h3>Fortschritt eintragen</h3><label for="amt">Menge (${esc(b.unit)})</label><input id="amt" type="number" inputmode="decimal" step="any" min="0" placeholder="z. B. 5">
     <label for="note">Notiz</label><input id="note" maxlength="200" placeholder="optional, z. B. Link zum Screenshot"><p class="err" id="eerr"></p><button class="btn wide" type="submit">Eintragen</button></form>` : ''}
   ${live && api.demo ? `<button class="btn ghost wide" data-act="demoRival" data-id="${esc(b.id)}">Demo: Marco trägt etwas ein</button>` : ''}
@@ -325,7 +333,7 @@ async function vLedger() {
   const done = bets.filter(b => b.status === 'beendet').sort((a, b) => String(b.settled_at || b.created_at).localeCompare(String(a.settled_at || a.created_at)));
   const tot = rec.w + rec.l, quote = tot ? Math.round(rec.w / tot * 100) : 0;
   const top = Object.entries(rec.rivals).sort((a, b) => b[1].n - a[1].n)[0];
-  app.innerHTML = `${top ? `<section class="board" aria-label="Erzrivale"><div class="vs"><div><span class="nm">Du</span><b class="a">${top[1].w}</b></div><i>:</i><div><b class="b">${top[1].l}</b><span class="nm">${esc(top[0])}</span></div></div><p>Dein Erzrivale</p></section>` : '<h1>Bilanz</h1>'}
+  app.innerHTML = `${top ? `<section class="board" aria-label="Erzrivale"><div class="vs"><div><span class="nm">Du</span><b class="a">${top[1].w}</b></div><i>:</i><div><b class="b">${top[1].l}</b><span class="nm">${esc(top[0])}</span></div></div><div class="tug" role="img" aria-label="Bilanz gegen deinen Erzrivalen"><i class="a" style="width:${top[1].w + top[1].l ? Math.max(6, Math.min(94, top[1].w / (top[1].w + top[1].l) * 100)) : 50}%"></i><i class="b"></i></div><p>Dein Erzrivale</p></section>` : '<h1>Bilanz</h1>'}
   <div class="stats"><div class="stat"><b>${done.length}</b><span>abgeschlossene Wetten</span></div><div class="stat"><b>${quote} %</b><span>Siegquote</span></div></div>
   <h2 class="sub">Offene Einsätze</h2>
   ${open.length ? open.map(d => `<div class="card debt"><div><b>${d.from_user === me.id ? 'Du schuldest ' + esc(d.t && d.t.name) : esc(d.f && d.f.name) + ' schuldet dir'}</b> ${esc(d.what)}<p class="mut">aus: ${esc(d.b && d.b.title)}</p></div><button class="btn" data-act="paid" data-id="${esc(d.id)}">Eingelöst</button></div>`).join('') : '<div class="card mut">Alles beglichen.</div>'}
