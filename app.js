@@ -48,17 +48,21 @@ function winnerOf(b, s) {
   return s.sc > s.so ? b.creator : s.so > s.sc ? b.opponent : null;
 }
 // Rangliste einer Gruppe. Bei Gleichstand liegt vorn, wer seinen Stand zuerst erreicht hat.
+const r6 = x => Math.round(x * 1e6) / 1e6; // 0,1 + 0,2 soll wie auf dem Server genau 0,3 sein
 function ranking(b, entries) {
   const rows = (b.members || []).map(m => {
     const es = entries.filter(e => e.kind === 'fortschritt' && e.amount != null && e.user_id === m.user_id);
-    const v = es.reduce((x, e) => x + +e.amount, 0);
-    return { ...m, v, sc: b.hc_type === 'prozent' ? v / m.base * 100 : v, last: es.length ? Math.max(...es.map(e => +new Date(e.created_at))) : Infinity };
+    const v = r6(es.reduce((x, e) => x + +e.amount, 0));
+    return { ...m, v, sc: b.hc_type === 'prozent' ? r6(v / m.base * 100) : v, last: es.length ? Math.max(...es.map(e => +new Date(e.created_at))) : Infinity };
   });
+  if (b.winner) return rows.map(x => ({ ...x, rank: x.place })).sort((x, y) => x.rank - y.rank);
   const cmp = (x, y) => y.sc - x.sc || (x.last === y.last ? 0 : x.last - y.last);
   rows.sort(cmp);
   rows.forEach((x, i) => { x.rank = i && cmp(rows[i - 1], x) === 0 ? rows[i - 1].rank : i + 1; });
   return rows;
 }
+// Fortschritt in Gruppen: bis einen Tag nach dem Ende, danach nur noch Sprüche
+const canTrack = b => b.status === 'aktiv' && (api.demo || b.mode !== 'gruppe' || today() < addDays(pd(b.end_date), 2));
 function canSettle(b, s) {
   if (b.status !== 'aktiv') return { ok: false, why: '' };
   if (api.demo) return { ok: true, why: '' };
@@ -365,7 +369,7 @@ function feedHtml(b, es) {
   const live = b.status === 'aktiv';
   return `${live ? `<h3 class="sub">Verlauf</h3><div class="chips">${['Kauf schon mal den Einsatz.', 'Das holst du nie auf.', 'Respekt. Reicht aber nicht.'].map(x => `<button class="chip" data-act="talk" data-t="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <form id="talk" class="linkbox"><input id="talkin" maxlength="200" placeholder="Spruch schreiben …" aria-label="Spruch"><button class="btn" type="submit">Senden</button></form>` : '<h3 class="sub">Verlauf</h3>'}
-  <ul class="feed">${es.length ? es.map(e => { const own = e.user_id === me.id; return `<li><i class="dot ${own ? 'a' : 'b'}"></i><div><b>${esc(nameOf(b, e.user_id))}</b> ${e.kind === 'fortschritt' ? `+${n1(e.amount)} ${esc(b.unit)}${e.note ? ' · ' + esc(e.note) : ''}` : '„' + esc(e.note) + '“'}<span class="mut small"> · ${when(e.created_at)}</span>${own && live ? ` <button class="del" data-act="delEntry" data-id="${esc(e.id)}">löschen</button>` : ''}</div></li>`; }).join('') : '<li class="mut">Noch nichts passiert.</li>'}</ul>`;
+  <ul class="feed">${es.length ? es.map(e => { const own = e.user_id === me.id; return `<li><i class="dot ${own ? 'a' : 'b'}"></i><div><b>${esc(nameOf(b, e.user_id))}</b> ${e.kind === 'fortschritt' ? `+${n1(e.amount)} ${esc(b.unit)}${e.note ? ' · ' + esc(e.note) : ''}` : '„' + esc(e.note) + '“'}<span class="mut small"> · ${when(e.created_at)}</span>${own && live && (e.kind === 'spruch' || canTrack(b)) ? ` <button class="del" data-act="delEntry" data-id="${esc(e.id)}">löschen</button>` : ''}</div></li>`; }).join('') : '<li class="mut">Noch nichts passiert.</li>'}</ul>`;
 }
 function vGroup(b, es) {
   const live = b.status === 'aktiv', open = b.status === 'offen', host = b.creator === me.id, n = b.members.length, st = canSettle(b);
@@ -389,7 +393,7 @@ function vGroup(b, es) {
   ${b.status === 'beendet' ? `<div class="result ${!b.winner ? 'draw' : b.winner === me.id ? '' : 'lost'}"><div class="big">${!b.winner ? 'Remis.' : b.winner === me.id ? 'Sieg.' : `Platz ${place}.`}</div><p>${!b.winner ? 'Niemand hat etwas eingetragen. Kein Einsatz fällig.' : b.winner === me.id ? `Du bekommst von ${debtors}: ${esc(b.stake)}` : `${esc(winner)} hat gewonnen. ${owe ? `Du schuldest: ${esc(b.stake)}` : 'Du bist raus aus der Sache.'}`}</p><a class="btn wide" href="#/bilanz">Zur Bilanz</a></div>` : ''}
   ${open ? '' : `<h3 class="sub">Rangliste</h3>${table(b, rows)}`}${say ? `<p class="say" style="margin-top:14px">${say}</p>` : ''}
   <details class="rules"><summary>Regeln (${(b.rules || []).length})</summary><ul>${(b.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
-  ${live ? entryForm(b) : ''}
+  ${canTrack(b) ? entryForm(b) : live ? '<div class="card"><p style="margin:0">Die Zeit zum Nachtragen ist vorbei. Jetzt kann abgerechnet werden.</p></div>' : ''}
   ${live && api.demo ? `<button class="btn ghost wide" data-act="demoRival" data-id="${esc(b.id)}">Demo: Die anderen tragen etwas ein</button>` : ''}
   ${open ? '' : feedHtml(b, es)}
   ${live ? `<button class="btn ${st.ok ? 'red' : 'ghost'} wide" data-act="settleAsk" data-group="1" data-id="${esc(b.id)}"${st.ok ? '' : ' disabled'}>Jetzt abrechnen</button>${st.why ? `<p class="mut small">${esc(st.why)}</p>` : ''}` : ''}`;

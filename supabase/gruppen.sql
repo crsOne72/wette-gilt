@@ -115,6 +115,21 @@ create policy "Gruppen-Eintrag schreiben" on public.entries for insert to authen
     )
   );
 
+-- Fortschritt in Gruppen nur bis einen Tag nach dem Ende eintragen oder löschen.
+-- "restrictive": gilt zusätzlich zu allen anderen Regeln, auch denen aus schema.sql.
+create or replace function public.tracking_open(p_bet uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select not exists (
+    select 1 from public.bets where id = p_bet and mode = 'gruppe' and current_date > end_date + 1
+  );
+$$;
+drop policy if exists "Nachtragefrist eintragen" on public.entries;
+create policy "Nachtragefrist eintragen" on public.entries as restrictive for insert to authenticated
+  with check (kind = 'spruch' or public.tracking_open(bet_id));
+drop policy if exists "Nachtragefrist löschen" on public.entries;
+create policy "Nachtragefrist löschen" on public.entries as restrictive for delete to authenticated
+  using (kind = 'spruch' or public.tracking_open(bet_id));
+
 -- ---------------------------------------------------------------- Einladung und Duell-Funktionen
 
 drop function if exists public.get_invite(text);
@@ -296,10 +311,10 @@ end $$;
 
 revoke all on function public.is_member(uuid), public.shares_group(uuid), public.get_invite(text),
   public.join_group(text, numeric), public.leave_group(uuid, uuid), public.start_group(uuid),
-  public.settle_group(uuid), public.add_creator_to_group(), public.stamp_entry() from public, anon, authenticated;
+  public.settle_group(uuid), public.tracking_open(uuid), public.add_creator_to_group(), public.stamp_entry() from public, anon, authenticated;
 grant execute on function public.get_invite(text) to anon, authenticated;
 grant execute on function public.is_member(uuid), public.shares_group(uuid), public.join_group(text, numeric),
-  public.leave_group(uuid, uuid), public.start_group(uuid), public.settle_group(uuid) to authenticated;
+  public.leave_group(uuid, uuid), public.start_group(uuid), public.settle_group(uuid), public.tracking_open(uuid) to authenticated;
 grant select on public.members to authenticated;
 
 commit;
