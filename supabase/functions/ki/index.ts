@@ -284,7 +284,7 @@
     if (p.ziel && p.ziel.art === 'gemeinsam') { out.sieger = out.zielErreicht ? S.map(s => s.id) : []; out.zahler = out.zielErreicht ? [] : S.map(s => s.id); }
     else if (p.ziel && p.ziel.art === 'jeder') { out.sieger = rows.filter(x => x.ziel).map(x => x.p); out.zahler = rows.filter(x => !x.ziel).map(x => x.p); }
     else {
-      out.sieger = da.filter(x => x.rang === 1).map(x => x.p);
+      out.sieger = da.filter(x => x.rang === 1 && (!p.ziel || x.ziel)).map(x => x.p);
       const rest = rows.filter(x => !out.sieger.includes(x.p)), letzter = rest.length ? rest[rest.length - 1].rang : 0;
       out.zahler = !out.sieger.length ? [] : p.zahler === 'alle' ? rest.map(x => x.p) : rest.filter(x => x.rang === letzter).map(x => x.p);
     }
