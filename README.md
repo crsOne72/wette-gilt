@@ -16,6 +16,7 @@ Ohne Supabase-Daten in `config.js` läuft die App automatisch im **Demo-Modus** 
 | `templates.js` | Wett-Vorlagen und Einsatz-Vorschläge – hier neue Vorlagen ergänzen |
 | `config.js` | Supabase-Zugangsdaten |
 | `supabase/schema.sql` | Datenbank mit Sicherheitsregeln |
+| `supabase/gruppen.sql` | Erweiterung für Gruppen-Challenges (nach `schema.sql` ausführen) |
 | `rechtliches.html` | Vorlage für Impressum und Datenschutz |
 | `manifest.webmanifest`, `icon.svg` | Damit man die App auf den Home-Bildschirm legen kann |
 
@@ -28,6 +29,7 @@ Ohne Supabase-Daten in `config.js` läuft die App automatisch im **Demo-Modus** 
 ### 2. Datenbank einrichten
 1. Im Projekt links **SQL Editor** öffnen und **New query** wählen.
 2. Den kompletten Inhalt von `supabase/schema.sql` einfügen und **Run** klicken. Es sollte „Success“ erscheinen.
+3. Danach genauso den Inhalt von `supabase/gruppen.sql` ausführen. Das geht auch bei einer Datenbank, in der schon Wetten laufen. `schema.sql` danach nicht noch einmal ausführen.
 
 ### 3. Anmeldung ohne E-Mail einschalten
 **Authentication → Sign In / Providers → Allow anonymous sign-ins** einschalten und speichern.
@@ -61,6 +63,7 @@ Nur nötig, wenn jemand die App auf mehreren Geräten nutzen will. Der eingebaut
 
 - **Sicherheit:** Jeder sieht nur Wetten, an denen er beteiligt ist. Den Gewinner rechnet der Server aus den Einträgen aus. Niemand kann den Status direkt ändern.
 - **Handicap:** Bei Duell-Vorlagen mit Handicap wird der Anteil am eigenen Schnitt gewertet. Beide Schnitte legt der Ersteller fest. Der Gegner sieht sie vor dem Annehmen.
+- **Gruppen:** 3 bis 10 Personen treten per Link bei, wer angelegt hat, startet. Beim Handicap gibt jeder seinen Schnitt selbst an, alle sehen ihn vor dem Start. Den Einsatz löst der Letzte ein oder alle außer dem Sieger. Abrechnen geht ab dem zweiten Tag nach dem Ende, damit alle nachtragen können.
 - **Konto ohne E-Mail:** Wer Browserdaten löscht, verliert den Zugang. Für einen Test ist das in Ordnung.
 - **Kein Geld:** Einsätze werden nur notiert und privat eingelöst. So bleibt die App außerhalb des Glücksspielrechts. Keine Rechtsberatung.
 - **Vor dem öffentlichen Start:** `rechtliches.html` ausfüllen und prüfen lassen.
@@ -69,5 +72,5 @@ Nur nötig, wenn jemand die App auf mehreren Geräten nutzen will. Der eingebaut
 ## Nächste Ausbaustufen
 1. KI-Regelbau aus einem freien Spruch (Claude-API über eine Supabase Edge Function, damit der API-Schlüssel geheim bleibt).
 2. Auto-Sync mit Strava (OAuth) und Foto-Belege (Supabase Storage).
-3. Gruppen-Wetten mit mehr als zwei Personen und Zuschauer-Tipps.
+3. Zuschauer-Tipps.
 4. Chat-Bot für WhatsApp oder Telegram.
