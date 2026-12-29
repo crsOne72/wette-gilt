@@ -1,7 +1,8 @@
 # Wette gilt. – Live schalten
 
 Wetten unter Freunden mit festen Vorlagen: anlegen, Freund per Link einladen, Fortschritte eintragen, abrechnen, Bilanz führen.
-Noch ohne KI-Regelbau, ohne Auto-Sync und ohne Chat-Bot.
+Dazu frei gebaute Challenges: Ein Satz genügt, die KI baut Ablauf, Eingabe, Wertung und Regeln (Schritt 8).
+Noch ohne Auto-Sync und ohne Chat-Bot.
 
 **Aufbau:** GitHub Pages liefert die App aus (kostenlos). Supabase speichert die Daten (kostenloser Plan reicht für den Test).
 
@@ -17,6 +18,12 @@ Ohne Supabase-Daten in `config.js` läuft die App automatisch im **Demo-Modus** 
 | `config.js` | Supabase-Zugangsdaten |
 | `supabase/schema.sql` | Datenbank mit Sicherheitsregeln |
 | `supabase/gruppen.sql` | Erweiterung für Gruppen-Challenges (nach `schema.sql` ausführen) |
+| `ki.js`, `ki.css` | Oberfläche der frei gebauten Challenges |
+| `engine.js` | Rechenwerk: prüft Baupläne und Einträge, rechnet die Wertung aus. Läuft in der App und im KI-Dienst |
+| `beispiele.js` | Sechs fertige Baupläne, die auch ohne KI funktionieren |
+| `supabase/ki.sql` | Erweiterung für frei gebaute Challenges (nach `gruppen.sql` ausführen) |
+| `supabase/functions/ki/index.ts` | Der KI-Dienst zum Einfügen in Supabase. Wird erzeugt, nicht von Hand ändern |
+| `supabase/ki/` | Quellen des Dienstes: `dienst.js` und die Anleitung für die KI in `bauanleitung.js` |
 | `rechtliches.html` | Vorlage für Impressum und Datenschutz |
 | `manifest.webmanifest`, `icon.svg` | Damit man die App auf den Home-Bildschirm legen kann |
 
@@ -59,18 +66,29 @@ Nur nötig, wenn jemand die App auf mehreren Geräten nutzen will. Der eingebaut
 2. Den Einladungslink per WhatsApp an einen Freund schicken. Er gibt seinen Namen ein und tippt „Wette gilt!“.
 3. Beide tragen Fortschritte ein. Nach dem Enddatum kann einer von euch abrechnen. Bei einer Ziel-Wette geht das auch sofort, wenn das Ziel erreicht ist.
 
+### 8. Frei gebaute Challenges einschalten
+Die App läuft auch ohne diesen Schritt, dann fehlt nur dieser Bereich. Bitte die Reihenfolge einhalten. Am besten kopierst du die Dateien auf GitHub mit dem Knopf **Copy raw file** und schaltest die automatische Übersetzung des Browsers vorher aus.
+1. **Datenbank:** Im **SQL Editor** den Inhalt von `supabase/ki.sql` einfügen und **Run** klicken. `schema.sql` und `gruppen.sql` danach nicht noch einmal ausführen.
+2. **Dienst:** **Edge Functions → Deploy a new function → Via Editor** wählen. Als Namen genau `ki` eintragen, den Beispielcode durch den Inhalt von `supabase/functions/ki/index.ts` ersetzen und veröffentlichen.
+3. **Verify JWT** in den Einstellungen dieser Funktion ausschalten. Der Dienst prüft die Anmeldung selbst. Ab jetzt erscheinen unter „Neue Wette“ die sechs fertigen Challenges.
+4. **KI:** Bei [OpenAI](https://platform.openai.com/api-keys) einen Schlüssel anlegen, Guthaben aufladen und dort ein monatliches Limit setzen. In Supabase unter **Edge Functions → Secrets** als `OPENAI_API_KEY` speichern. Den Schlüssel nie in `config.js`, in GitHub oder in einen Chat schreiben.
+
+Optional sind die Secrets `OPENAI_MODEL` (Standard `gpt-6.1-terra`) und `KI_TAGESLIMIT` (Standard 200 KI-Anfragen aller Nutzer in 24 Stunden). Pro Person sind es höchstens 10 neue Challenges und 40 Chat-Nachrichten in 24 Stunden.
+
+Wer `engine.js`, `dienst.js` oder `bauanleitung.js` ändert, führt danach `node supabase/ki/zusammenbauen.mjs` aus und fügt die neue `index.ts` in Supabase ein.
+
 ## Gut zu wissen
 
 - **Sicherheit:** Jeder sieht nur Wetten, an denen er beteiligt ist. Den Gewinner rechnet der Server aus den Einträgen aus. Niemand kann den Status direkt ändern.
 - **Handicap:** Bei Duell-Vorlagen mit Handicap wird der Anteil am eigenen Schnitt gewertet. Beide Schnitte legt der Ersteller fest. Der Gegner sieht sie vor dem Annehmen.
 - **Gruppen:** 3 bis 10 Personen treten per Link bei, wer angelegt hat, startet. Beim Handicap gibt jeder seinen Schnitt selbst an, alle sehen ihn vor dem Start. Den Einsatz löst der Letzte ein oder alle außer dem Sieger. Abrechnen geht ab dem zweiten Tag nach dem Ende, damit alle nachtragen können.
+- **Frei gebaute Challenges:** Die KI schreibt keinen Programmcode, sondern einen Bauplan, den der Dienst prüft. Bis zum Start können alle im Chat Änderungen vorschlagen. Sie gelten erst, wenn alle zustimmen. Fotos speichert die App nicht, sie gehören in eure Chatgruppe. Bei mehreren Siegern steht der Einsatz nicht in der Bilanz.
 - **Konto ohne E-Mail:** Wer Browserdaten löscht, verliert den Zugang. Für einen Test ist das in Ordnung.
 - **Kein Geld:** Einsätze werden nur notiert und privat eingelöst. So bleibt die App außerhalb des Glücksspielrechts. Keine Rechtsberatung.
 - **Vor dem öffentlichen Start:** `rechtliches.html` ausfüllen und prüfen lassen.
 - **Kostenloser Supabase-Plan:** Projekte ohne Aktivität werden nach einer Weile pausiert und lassen sich im Dashboard wieder starten.
 
 ## Nächste Ausbaustufen
-1. KI-Regelbau aus einem freien Spruch (Claude-API über eine Supabase Edge Function, damit der API-Schlüssel geheim bleibt).
-2. Auto-Sync mit Strava (OAuth) und Foto-Belege (Supabase Storage).
-3. Zuschauer-Tipps.
-4. Chat-Bot für WhatsApp oder Telegram.
+1. Auto-Sync mit Strava (OAuth) und Foto-Belege (Supabase Storage).
+2. Zuschauer-Tipps.
+3. Chat-Bot für WhatsApp oder Telegram.

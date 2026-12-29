@@ -126,6 +126,9 @@ function supaApi() {
     addEntry: (bet_id, e) => q(sb.from('entries').insert({ bet_id, kind: e.kind, amount: e.amount ?? null, note: e.note || null })),
     deleteEntry: id => q(sb.from('entries').delete().eq('id', id)),
     settle: id => q(sb.rpc('settle_bet', { p_bet: id })),
+    // Frei gebaute Challenges: Dienst (supabase/functions/ki) und Datenbank-Funktionen (supabase/ki.sql)
+    async ki(aktion, daten) { const { data, error } = await sb.functions.invoke('ki', { body: { aktion, ...daten } }); if (error) throw new Error('Der Dienst ist gerade nicht erreichbar. Versuch es bitte noch einmal.'); if (data.fehler) throw new Error(data.fehler); return data; },
+    kiRpc: (name, args) => q(sb.rpc(name, args)),
     debts: () => q(sb.from('debts').select('*, f:profiles!debts_from_user_fkey(name), t:profiles!debts_to_user_fkey(name), b:bets(title)').order('created_at', { ascending: false })),
     markPaid: id => q(sb.rpc('mark_paid', { p_debt: id }))
   };
@@ -236,6 +239,12 @@ const people = n => `${n} ${n === 1 ? 'Person' : 'Personen'}`;
 const placeOf = b => { const m = (b.members || []).find(x => x.user_id === me.id); return m && m.place; };
 const tag = b => (b.mode === 'gruppe' ? 'Gruppe' : b.mode === 'duell' ? 'Duell' : 'Ziel-Wette') + (hasHc(b) ? ' <span class="tag hc">Handicap</span>' : '');
 
+// Fehlt ki.js, etwa weil der Browser noch die alte index.html im Speicher hat, läuft der Rest der App weiter
+const alt = () => { app.innerHTML = '<h1>Bitte neu laden</h1><p class="mut">Die App wurde gerade aktualisiert. Lade die Seite in ein paar Minuten noch einmal.</p>'; };
+const KI = !window.WGKi ? { box() {}, neu: alt, einladung: alt, wette: alt, aktionen: {}, absenden: () => false, bearbeitet: () => false } : window.WGKi({ $, esc, api: () => api, me: () => me, app, toast, sheet, closeSheet, route: () => route(), chrome, when, inviteLink, people, ymd, addDays, pd,
+  beigetreten: id => { store.del(PENDING); history.replaceState(null, '', baseUrl() + '#/wette/' + id); route(); toast('Du bist dabei!'); } });
+const wonBy = (b, uid) => b.winner === uid || (b.sieger || []).includes(uid);
+
 function progress(b, s, big) {
   if (b.mode === 'duell') {
     const m = mine(b, s), t = theirs(b, s), mx = Math.max(m.sc, t.sc, 1);
@@ -290,6 +299,7 @@ async function vInvite(code) {
   if (!inv) { app.innerHTML = `<h1>Einladung nicht gefunden</h1><p class="mut">Der Link ist ungültig oder die Wette wurde zurückgezogen.</p><a class="btn wide" href="#/">Zu meinen Wetten</a>`; store.del(PENDING); return; }
   if (inv.creator === me.id || inv.joined) { store.del(PENDING); history.replaceState(null, '', baseUrl() + '#/wette/' + inv.id); return route(); }
   if (inv.status !== 'offen') { store.del(PENDING); app.innerHTML = `<h1>Diese Einladung ist nicht mehr offen</h1><p class="mut">${inv.mode === 'gruppe' ? 'Die Gruppe ist schon gestartet.' : 'Sie wurde schon angenommen oder abgelehnt.'}</p><a class="btn wide" href="#/">Zu meinen Wetten</a>`; return; }
+  if (inv.plan) return KI.einladung(inv, code);
   if (inv.mode === 'gruppe') return vGroupInvite(inv, code);
   const who = inv.mode === 'solo' ? (inv.solo_side === 'opponent' ? 'Du musst es schaffen.' : `${esc(inv.creator_name)} muss es schaffen, du wettest dagegen.`) : 'Wer am Ende mehr hat, gewinnt.';
   app.innerHTML = `<span class="tag">Einladung</span><h1>${esc(inv.creator_name)} fordert dich heraus</h1>
@@ -319,8 +329,8 @@ async function vList() {
   const rec = record(bets);
   const card = b => {
     const grp = b.mode === 'gruppe', s = sums(b, byBet[b.id] || []), dl = daysLeft(b.end_date);
-    const right = b.status === 'offen' ? `<span class="tag wait">${grp ? 'wartet auf Start' : 'wartet auf Annahme'}</span>` : b.status === 'abgelehnt' ? '<span class="tag">abgelehnt</span>' : b.status === 'beendet' ? (grp && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner ? (b.winner === me.id ? 'gewonnen' : 'verloren') : 'unentschieden') : (dl >= 0 ? `noch ${dl} Tage` : 'abrechnen');
-    return `<a class="card ch" href="#/wette/${esc(b.id)}"><div class="row"><span class="tag">${tag(b)}</span><span class="mut small">${right}</span></div><h3>${esc(b.title)}</h3><p class="mut" style="margin:0">${grp ? people(b.members.length) : 'gegen ' + esc(rivalName(b))}</p>${b.status === 'aktiv' || b.status === 'beendet' ? (grp ? table(b, ranking(b, byBet[b.id] || []), 3) : progress(b, s, false)) : ''}<p class="mut">Einsatz: ${esc(b.stake)}</p></a>`;
+    const right = b.status === 'offen' ? `<span class="tag wait">${grp ? 'wartet auf Start' : 'wartet auf Annahme'}</span>` : b.status === 'abgelehnt' ? '<span class="tag">abgelehnt</span>' : b.status === 'beendet' ? (b.plan ? (wonBy(b, me.id) ? 'gewonnen' : 'beendet') : grp && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner ? (b.winner === me.id ? 'gewonnen' : 'verloren') : 'unentschieden') : (dl >= 0 ? `noch ${dl} Tage` : 'abrechnen');
+    return `<a class="card ch" href="#/wette/${esc(b.id)}"><div class="row"><span class="tag">${tag(b)}</span><span class="mut small">${right}</span></div><h3>${esc(b.title)}</h3><p class="mut" style="margin:0">${grp ? people(b.members.length) : 'gegen ' + esc(rivalName(b))}</p>${!b.plan && (b.status === 'aktiv' || b.status === 'beendet') ? (grp ? table(b, ranking(b, byBet[b.id] || []), 3) : progress(b, s, false)) : ''}<p class="mut">Einsatz: ${esc(b.stake)}</p></a>`;
   };
   const act = bets.filter(b => b.status === 'aktiv'), open = bets.filter(b => b.status === 'offen' || b.status === 'abgelehnt'), done = bets.filter(b => b.status === 'beendet');
   const wl = rec.w + rec.l ? rec.w / (rec.w + rec.l) * 100 : 50;
@@ -334,8 +344,10 @@ function vTemplates() {
   chrome(true);
   const cats = [...new Set(TPL.map(t => t.cat))];
   app.innerHTML = `<h1>Neue Wette</h1><p class="mut">Such dir eine Vorlage aus. Regeln, Nachweis und Einsatz sind schon vorbereitet, du kannst alles anpassen.</p>
+  <div id="ki-box"></div>
   ${cats.map(c => `<h3 class="sub">${esc(c)}</h3><div class="tpls">${TPL.filter(t => t.cat === c).map(t => `<a class="tpl" href="#/neu/${esc(t.id)}"><span class="tag">${t.mode === 'duell' ? 'Duell · Gruppe' : 'Ziel-Wette'}</span><b>${esc(t.title)}</b><span>${t.mode === 'duell' ? `${t.days} Tage · ${esc(t.unit)}` : `${n1(t.target)} ${esc(t.unit)} in ${t.days} Tagen`}</span></a>`).join('')}</div>`).join('')}
   <h3 class="sub">Etwas anderes</h3><div class="tpls"><a class="tpl own" href="#/neu/eigene"><b>Eigene Wette</b><span>Alles selbst festlegen</span></a></div>`;
+  KI.box();
 }
 function vConfigure(tid) {
   chrome(true);
@@ -402,6 +414,7 @@ async function vBet(id) {
   chrome(true); loading();
   const b = await api.getBet(id);
   if (!b) { app.innerHTML = `<h1>Wette nicht gefunden</h1><p class="mut">Vielleicht wurde sie zurückgezogen.</p><a class="btn wide" href="#/">Zu meinen Wetten</a>`; return; }
+  if (b.plan) return KI.wette(b);
   if (b.mode === 'gruppe') return vGroup(b, await api.entries(id));
   const es = await api.entries(id), s = sums(b, es), live = b.status === 'aktiv', st = canSettle(b, s);
   const canLog = live && (b.mode === 'duell' || soloIsMe(b));
@@ -439,7 +452,7 @@ async function vLedger() {
   <h2 class="sub">Offene Einsätze</h2>
   ${open.length ? open.map(d => `<div class="card debt"><div><b>${d.from_user === me.id ? 'Du schuldest ' + esc(d.t && d.t.name) : esc(d.f && d.f.name) + ' schuldet dir'}</b> ${esc(d.what)}<p class="mut">aus: ${esc(d.b && d.b.title)}</p></div><button class="btn" data-act="paid" data-id="${esc(d.id)}">Eingelöst</button></div>`).join('') : '<div class="card mut">Alles beglichen.</div>'}
   ${Object.keys(rec.rivals).length > 1 ? `<h3 class="sub">Gegen wen</h3><ul class="hist">${Object.entries(rec.rivals).map(([n, r]) => `<li><span class="d">${r.n} Wetten</span><span>${esc(n)}</span><span>${r.w}:${r.l}</span></li>`).join('')}</ul>` : ''}
-  <h3 class="sub">Ewige Bilanz</h3>${done.length ? `<ul class="hist">${done.map(b => `<li><span class="d">${fmtS(b.settled_at || b.created_at)}</span><a href="#/wette/${esc(b.id)}">${esc(b.title)}</a><span class="${b.winner === me.id ? 'w' : b.winner ? 'l' : ''}">${b.mode === 'gruppe' && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner === me.id ? 'Sieg' : b.winner ? 'Niederlage' : 'Remis'}</span></li>`).join('')}</ul>` : '<p class="mut">Noch keine abgeschlossene Wette.</p>'}
+  <h3 class="sub">Ewige Bilanz</h3>${done.length ? `<ul class="hist">${done.map(b => `<li><span class="d">${fmtS(b.settled_at || b.created_at)}</span><a href="#/wette/${esc(b.id)}">${esc(b.title)}</a><span class="${wonBy(b, me.id) ? 'w' : b.winner ? 'l' : ''}">${b.plan ? (wonBy(b, me.id) ? 'Sieg' : placeOf(b) ? `Platz ${placeOf(b)} von ${b.members.length}` : 'Beendet') : b.mode === 'gruppe' && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner === me.id ? 'Sieg' : b.winner ? 'Niederlage' : 'Remis'}</span></li>`).join('')}</ul>` : '<p class="mut">Noch keine abgeschlossene Wette.</p>'}
   ${paid.length ? `<p class="mut small">${paid.length} ${paid.length === 1 ? 'Einsatz' : 'Einsätze'} schon eingelöst.</p>` : ''}`;
 }
 async function vProfile() {
@@ -458,6 +471,7 @@ async function route() {
   setNav(h); window.scrollTo(0, 0);
   try {
     if (h === '#/neu') vTemplates();
+    else if (h === '#/neu/ki') await KI.neu();
     else if (h.startsWith('#/neu/')) vConfigure(decodeURIComponent(h.slice(6)));
     else if (h.startsWith('#/wette/')) await vBet(decodeURIComponent(h.slice(8)));
     else if (h === '#/bilanz') await vLedger();
@@ -516,7 +530,8 @@ const A = {
   },
   paid: async d => { try { await api.markPaid(+d.id); route(); toast('Eingelöst. Schuld beglichen.'); } catch (e) { fail(e); } },
   logout: async () => { try { await api.logout(); me = null; location.hash = '#/'; start(); } catch (e) { fail(e); } },
-  close: closeSheet
+  close: closeSheet,
+  ...KI.aktionen
 };
 const currentBet = () => decodeURIComponent((location.hash || '').replace('#/wette/', ''));
 
@@ -537,6 +552,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('submit', async e => {
   e.preventDefault(); const id = e.target.id;
+  if (KI.absenden(e.target)) return;
   if (id === 'quick') {
     const name = $('#qname').value.trim(), btn = e.target.querySelector('button');
     if (!name) { $('#qerr').textContent = 'Bitte einen Namen eingeben.'; return; }
@@ -599,7 +615,7 @@ document.addEventListener('submit', async e => {
   }
 });
 window.addEventListener('hashchange', () => { closeSheet(); if (me) route(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me && !$('#sheet').classList.contains('on') && !document.activeElement.matches('input,textarea,select')) route(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me && !KI.bearbeitet() && !$('#sheet').classList.contains('on') && !document.activeElement.matches('input,textarea,select')) route(); });
 
 (async () => {
   $('#demo').hidden = !DEMO;

@@ -1,0 +1,99 @@
+/* Aussehen der frei gebauten Challenges, baut auf den Farben aus index.html auf */
+.ki h2{font-size:24px;margin:34px 0 10px}
+.ki h3{font-size:18px;letter-spacing:-.01em;line-height:1.15}
+.ki .small{font-size:14px}
+.ki .mono{font:400 13px/1.45 var(--mono)}
+.ki .link{flex:none;border:0;background:none;color:var(--mut);text-decoration:underline;min-height:44px;padding:0 4px;cursor:pointer;font-size:14px}
+.ki #satz{font-size:21px;font-weight:700;line-height:1.25;border-radius:18px;padding:16px;background:var(--card);margin-top:20px;min-height:118px}
+.ki .chip{min-height:44px;border-radius:22px;border:1.5px solid var(--line);background:none;padding:6px 16px;cursor:pointer;font-size:15px;text-align:left;font-weight:500}
+.ki .list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.ki .list>li{border-bottom:1px solid var(--line)}
+.ki .ex{display:flex;justify-content:space-between;gap:14px;align-items:center;width:100%;border:0;background:none;text-align:left;padding:14px 0;cursor:pointer;min-height:44px}
+.ki .ex b{display:block;font-size:17px;line-height:1.2}
+.ki .ex span span{color:var(--mut);font-size:14px}
+.ki .ex i{font-style:normal;color:var(--a);font-weight:800;flex:none}
+.ki .msg{border:1.5px solid var(--b);border-radius:14px;padding:12px 14px;margin:14px 0}
+.ki .steps{list-style:none;padding:0;margin:24px 0;font-size:22px;font-weight:700}
+.ki .steps li{padding:7px 0;color:#77736b;transition:color .3s}
+.ki .steps li.ok{color:var(--ink)}
+.ki .steps li.ok::after{content:" ✓";color:var(--a)}
+.ki .steps li.now{color:var(--a)}
+.ki .teile{display:grid;grid-template-columns:7.4em minmax(0,1fr);border-top:1px solid var(--line);margin:18px 0}
+.ki .teile>*{padding:12px 0;border-bottom:1px solid var(--line);margin:0}
+.ki .teile dt{color:var(--mut);font-size:14px;padding-top:14px}
+.ki .teile ul{margin:0;padding-left:18px}
+.ki .teile li::marker{color:var(--a)}
+.ki code{font:400 13px/1.5 var(--mono);overflow-wrap:anywhere;color:var(--a)}
+.ki .feld{margin:16px 0}
+.ki .feld>label,.ki .lab{display:block;font-weight:700;margin-bottom:6px}
+.ki .feld small{display:block;color:var(--mut);font-size:14px;margin-top:4px}
+.ki .unit{display:flex;align-items:center;gap:10px}
+.ki .unit span{flex:none;color:var(--mut)}
+.ki .seg{display:flex;gap:6px;flex-wrap:wrap}
+.ki .seg label{position:relative;flex:1 0 auto}
+.ki .seg input{position:absolute;margin:0;padding:0;opacity:0;inset:0;min-height:0;cursor:pointer}
+.ki .seg span{display:grid;place-items:center;min-height:46px;min-width:42px;padding:0 12px;border:1.5px solid var(--line);border-radius:12px;font-weight:700}
+.ki .seg input:checked+span{background:var(--a);color:var(--bg);border-color:var(--a)}
+.ki .seg input:focus-visible+span{outline:3px solid var(--a);outline-offset:2px}
+.ki .zeitbar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:14px 0 6px}
+.ki .zeitbar i{display:block;height:100%;background:var(--ink)}
+.ki .bands{margin:18px -20px}
+.ki .band{position:relative;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;padding:13px 20px 11px;background:var(--card);border-bottom:2px solid var(--bg);isolation:isolate}
+.ki .band::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--w);background:var(--f);z-index:-1;transition:width .4s}
+.ki .band{--f:#5a3322}
+.ki .band.me{--f:#4e5f12}
+.ki .band.first{--f:var(--b);color:var(--bg)}
+.ki .band.first.me{--f:var(--a)}
+.ki .band.first::before{width:100%}
+.ki .band span{font-weight:700;overflow-wrap:anywhere}
+.ki .band small{display:block;font-weight:500;font-size:14px}
+.ki .band b{flex:none;font-size:clamp(25px,8vw,40px);font-weight:800;line-height:.9;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.ki .box{border:1.5px solid var(--line);border-radius:18px;padding:18px;margin:18px 0}
+.ki .box h3{margin-bottom:4px}
+.ki .feed li{padding:12px 0;display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.ki .feed p{margin:2px 0 0;overflow-wrap:anywhere}
+.ki .game{display:grid;grid-template-columns:minmax(0,1fr) 62px 62px minmax(0,1fr);gap:8px;align-items:center;padding:10px 0;font-weight:700}
+.ki .game input{text-align:center;padding:4px}
+.ki .game :last-child{text-align:right}
+.ki .poster{background:var(--a);color:var(--bg);margin:0 -20px;padding:30px 20px 26px}
+.ki .poster.lost{background:var(--b)}
+.ki .poster.non{background:var(--ink)}
+.ki .poster .win{font-size:clamp(56px,19vw,104px);font-weight:800;line-height:.86;letter-spacing:-.06em;overflow-wrap:anywhere;margin:14px 0}
+.ki .poster p{font-size:19px;font-weight:700;line-height:1.2;margin:8px 0 0}
+.ki .pre li{padding:12px 0;display:flex;justify-content:space-between;gap:12px}
+.ki .pre b{text-align:right}
+.ki .ablauf{margin:0;padding-left:26px;font-size:17px}
+.ki .ablauf li{padding:5px 0 5px 4px}
+.ki .ablauf li::marker{color:var(--a);font-weight:800}
+.ki .termine li{display:flex;justify-content:space-between;align-items:center;padding:11px 0}
+.ki .termine .war{opacity:.55}
+.ki .termine .jetzt{color:var(--a)}
+.ki .chat{list-style:none;padding:0;margin:14px 0;display:grid;gap:8px}
+.ki .chat li{max-width:86%;padding:10px 14px;border-radius:16px;background:var(--card);justify-self:start;overflow-wrap:anywhere}
+.ki .chat b{display:block;font-size:13px;color:var(--mut)}
+.ki .chat .ich{justify-self:end;background:var(--a);color:var(--bg)}
+.ki .chat .er{justify-self:end;background:var(--b);color:var(--bg)}
+.ki .chat :is(.ich,.er) b{color:inherit}
+.ki .chat .info{justify-self:center;background:none;color:var(--mut);text-align:center;font-size:14px;padding:4px}
+.ki .antrag{border-color:var(--a)}
+.ki .antrag dl{margin:12px 0}
+.ki .antrag dt{color:var(--mut);font-size:14px;margin-top:10px}
+.ki .antrag dd{margin:0}
+.ki .antrag :is(del,ins){display:block;padding:3px 0;text-decoration:none;overflow-wrap:anywhere}
+.ki .antrag del{color:var(--mut);text-decoration:line-through}
+.ki .antrag ins::before{content:"+ ";color:var(--a);font-weight:800}
+.ki .stimme{display:flex;gap:8px;align-items:center;padding:5px 0}
+.ki .stimme span{flex:1;font-weight:700}
+.ki .stimme .btn{min-height:44px;padding:0 16px}
+.ki summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700}
+.ki h2{margin:34px 0 10px;font-size:24px}.ki h1.t{font-size:clamp(32px,9vw,46px)}.ki .lead{font-size:19px}
+.ki .band{border:0;border-bottom:2px solid var(--bg);color:var(--ink)}.ki .band.first{color:var(--bg)}
+.ki label:not(.seg label){font:700 15px 'Bricolage Grotesque',sans-serif;text-transform:none;letter-spacing:0;color:var(--ink)}
+.ki .seg label{margin:0;font:inherit;text-transform:none;letter-spacing:0;color:inherit}
+.ki .zeitbar.dick{height:22px;border-radius:11px}.ki .zeitbar.dick i{background:var(--a)}
+.ki #ki-satz{font-size:21px;font-weight:700;line-height:1.25;border-radius:18px;padding:16px;background:var(--card);min-height:118px}
+.ki .game{border-bottom:1px solid var(--line)}.ki .game .err,.ki .game .btn{grid-column:1/-1;margin:0;min-height:0}.ki .game .btn{min-height:44px}.ki .game span:last-of-type{text-align:right}
+.ki .poster{margin-top:14px}.ki .poster .win{color:inherit}.ki .err:empty{display:none}
+.tpl.kitpl{border-color:var(--a);margin:6px 0 4px;min-height:0}.kitpl b{font-size:21px}
+@media(prefers-reduced-motion:reduce){.ki *,.ki *::before{transition:none!important}}
+.ki form.linkbox{margin-bottom:22px}.ki .feed+h3,.ki .box+h3{margin-top:30px;margin-bottom:10px}
