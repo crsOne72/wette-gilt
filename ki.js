@@ -3,6 +3,8 @@
 window.WGKi = function (ctx) {
 'use strict';
 const { $, esc, api, me, app, toast, sheet, closeSheet, route, chrome, when, inviteLink, people, ymd, addDays, pd } = ctx;
+// Mit einer alten app.js im Browser-Speicher fehlen diese beiden noch
+const zurueck = ctx.zurueck || (() => '<a class="back" href="#/">‹ Alle Wetten</a>'), ablageKnoepfe = ctx.ablageKnoepfe || (() => '');
 const E = window.WGEngine;
 const F = window.WGFiguren || { svg: () => '' };
 const de = x => (Math.round(x * 100) / 100).toLocaleString('de-DE');
@@ -121,7 +123,7 @@ async function wette(b) {
   const S = b.members.map(m => ({ id: m.user_id, name: m.user_id === ich ? 'Du' : m.name, basis: m.base == null ? null : +m.base, termin: m.termin && b.start_date ? tagNr(b, m.termin) : null }));
   const heute = b.start_date ? tagNr(b, a.heute) : 0;
   jetzt = { b, a, p, S, ich, heute, sp };
-  zeige(`<a class="back" href="#/">‹ Alle Wetten</a><h1 class="t">${esc(p.titel)}</h1>${b.status === 'offen' ? offen() : b.status === 'aktiv' ? laeuft() : ende()}`);
+  zeige(`${zurueck(b)}<h1 class="t">${esc(p.titel)}</h1>${b.status === 'offen' ? offen() : b.status === 'aktiv' ? laeuft() : ende()}`);
 }
 function offen() {
   const { b, a, p, S, ich } = jetzt, chef = b.creator === ich, link = inviteLink(b.invite_code), n = S.length;
@@ -219,7 +221,7 @@ function ende() {
   <p class="lead"><b>Einsatz: ${esc(p.einsatz)}</b></p>${!g && r.zahler.length ? `<p class="mut">Fällig für ${esc(und(r.zahler.map(z => (z === ich ? 'dich' : name(S, z)))))}.${sieg.length === 1 ? ' Steht in der Bilanz.' : ''}</p>` : ''}
   ${baender(p, S, r, true, ich)}
   ${r.preise.length ? `<h2>Nebenpreise</h2><ul class="list pre">${r.preise.map(x => `<li><span>${esc(x.titel)}<br><span class="mut small">${esc(form(x.wert, x.format, x.einheit))}</span></span><b>${esc(und(x.wer.map(w => name(S, w))))}</b></li>`).join('')}</ul>` : ''}
-  ${verlauf()}<details><summary>Regeln und Bauplan</summary>${planHtml(p)}</details><button class="btn wide" data-act="kiNochmal">Revanche</button>`;
+  ${verlauf()}<details><summary>Regeln und Bauplan</summary>${planHtml(p)}</details><button class="btn wide" data-act="kiNochmal">Revanche</button>${ablageKnoepfe(b)}`;
 }
 function baender(p, S, r, ende, ich) {
   const sicher = r.rows.filter(x => x.wert != null).map(x => x.wert), hi = Math.max(...sicher, 0.0001), lo = Math.min(...sicher, hi);
