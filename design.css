@@ -1,10 +1,10 @@
-/* Wette gilt. – Handschlag: Rot = Du, Dunkelbraun = der andere, Senf = Sprüche des anderen */
+/* Wette gilt. – Handschlag in „Salbei Silber“: Salbeigrün = Du, Graphit = der andere, helles Salbei = Sprüche des anderen */
 @font-face{font-family:Fraunces;src:url(fonts/fraunces.woff2) format('woff2');font-weight:100 900;font-display:swap}
 @font-face{font-family:Fraunces;src:url(fonts/fraunces-italic.woff2) format('woff2');font-weight:100 900;font-style:italic;font-display:swap}
 @font-face{font-family:'DM Sans';src:url(fonts/dm-sans.woff2) format('woff2');font-weight:100 1000;font-display:swap}
 
-:root{color-scheme:light;--bg:#fff8e9;--card:#fbe9cb;--ink:#2e1a16;--mut:#6d534b;--line:#e2cfae;--a:#bd301d;--b:#2e1a16;--ai:#bd301d;--ok:#bd301d;
---must:#f5bd41;--err:#8f2012;--titel:Fraunces,Georgia,serif;--text:'DM Sans',system-ui,sans-serif;--mono:var(--text)}
+:root{color-scheme:light;--bg:#e4eae6;--card:#f5f7f7;--ink:#20272a;--mut:#515c5c;--line:#b3bfbc;--a:#35634d;--b:#2a3238;--ai:#35634d;--ok:#35634d;
+--must:#a9c0ae;--err:#8a1020;--titel:Fraunces,Georgia,serif;--text:'DM Sans',system-ui,sans-serif;--mono:var(--text)}
 
 body{font:400 16px/1.45 var(--text)}
 h1,h2:not(.sub),h3:not(.sub),.logo,.say,.vs b,.stat b,.win,.big,.gap b,.ch h3,.tpl b{font-family:var(--titel);font-weight:800;letter-spacing:-.025em}
@@ -15,7 +15,7 @@ h1{font-size:clamp(32px,9vw,42px);line-height:1.05}
 .top::after{content:"";position:absolute;left:-20px;right:-20px;bottom:0;height:12px;background:conic-gradient(var(--a) 25%,transparent 0 50%,var(--a) 0 75%,transparent 0) 0 0/24px 12px}
 .logo{font-style:italic;font-size:26px;letter-spacing:-.04em;color:var(--a)}
 
-/* Knöpfe: Rot nur für die wichtigste Aktion */
+/* Knöpfe: Salbeigrün nur für die wichtigste Aktion */
 .btn,.nav button,.nav .plus{border-radius:12px}
 .btn{font-weight:700}.btn.ghost{border-color:var(--ink);font-weight:700}
 #entry .btn,.ki .ki-eintrag .btn{background:var(--a);color:var(--bg)}
@@ -30,7 +30,7 @@ label,.ki label:not(.seg label),.check{font:500 15px/1.4 var(--text);color:var(-
 input,select,textarea{background:#fff;border-color:var(--ink)}
 input::placeholder,textarea::placeholder{color:var(--mut)}
 .err{color:var(--err)}.warn,.card.warn{border-color:var(--must)!important;background:var(--card)}.ki .msg{border-color:var(--err)}
-.tpl:hover{border-color:var(--a)}.sheet{background:rgba(46,26,22,.7)}.sheet .in{background:var(--bg)}
+.tpl:hover{border-color:var(--a)}.sheet{background:rgba(32,39,42,.7)}.sheet .in{background:var(--bg)}
 .nav button.on{color:var(--a)}.nav .plus,.nav .plus.on{color:var(--bg)}
 
 /* Figuren */
@@ -70,7 +70,7 @@ input::placeholder,textarea::placeholder{color:var(--mut)}
 /* Frei gebaute Challenges */
 .ki h2{font-size:24px}.ki .steps{font-family:var(--titel)}.ki .steps li{color:var(--mut)}
 .ki #ki-satz{font-weight:500;background:#fff}
-.ki .band{--f:#ecd5ab}.ki .band.me{--f:#f1c2b2}.ki .band.first{--f:var(--b)}.ki .band.first.me{--f:var(--a)}
+.ki .band{--f:#cdd5d3}.ki .band.me{--f:#b9cfc1}.ki .band.first{--f:var(--b)}.ki .band.first.me{--f:var(--a)}
 .ki .band b,.ki .poster .win{font-family:var(--titel)}
 .ki .poster,.ki .poster.lost,.ki .poster.non{background:var(--card);color:var(--ink)}
 .ki .poster .win{font-size:clamp(42px,13vw,64px);line-height:.95;color:var(--a)}.ki .poster:is(.lost,.non) .win{color:var(--ink)}
