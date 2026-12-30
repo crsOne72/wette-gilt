@@ -1,0 +1,82 @@
+/* Wette gilt. – Handschlag: Rot = Du, Dunkelbraun = der andere, Senf = Sprüche des anderen */
+@font-face{font-family:Fraunces;src:url(fonts/fraunces.woff2) format('woff2');font-weight:100 900;font-display:swap}
+@font-face{font-family:Fraunces;src:url(fonts/fraunces-italic.woff2) format('woff2');font-weight:100 900;font-style:italic;font-display:swap}
+@font-face{font-family:'DM Sans';src:url(fonts/dm-sans.woff2) format('woff2');font-weight:100 1000;font-display:swap}
+
+:root{color-scheme:light;--bg:#fff8e9;--card:#fbe9cb;--ink:#2e1a16;--mut:#6d534b;--line:#e2cfae;--a:#bd301d;--b:#2e1a16;--ai:#bd301d;--ok:#bd301d;
+--must:#f5bd41;--err:#8f2012;--titel:Fraunces,Georgia,serif;--text:'DM Sans',system-ui,sans-serif;--mono:var(--text)}
+
+body{font:400 16px/1.45 var(--text)}
+h1,h2:not(.sub),h3:not(.sub),.logo,.say,.vs b,.stat b,.win,.big,.gap b,.ch h3,.tpl b{font-family:var(--titel);font-weight:800;letter-spacing:-.025em}
+h1{font-size:clamp(32px,9vw,42px);line-height:1.05}
+
+/* Kopf mit Tischdecke */
+.top{position:relative;padding:12px 0 24px;margin-bottom:10px}
+.top::after{content:"";position:absolute;left:-20px;right:-20px;bottom:0;height:12px;background:conic-gradient(var(--a) 25%,transparent 0 50%,var(--a) 0 75%,transparent 0) 0 0/24px 12px}
+.logo{font-style:italic;font-size:26px;letter-spacing:-.04em;color:var(--a)}
+
+/* Knöpfe: Rot nur für die wichtigste Aktion */
+.btn,.nav button,.nav .plus{border-radius:12px}
+.btn{font-weight:700}.btn.ghost{border-color:var(--ink);font-weight:700}
+#entry .btn,.ki .ki-eintrag .btn{background:var(--a);color:var(--bg)}
+.pill{font-size:14px;color:var(--ink);min-height:44px}.del{min-height:44px;font-size:14px}
+:is(.btn,.chip,.back,.nav button,.tpl,input,select,textarea,.ch,summary,.pill,.link,.ex):focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+
+/* Formulare und Beschriftungen in normaler Schreibweise */
+label,.sub,h2.sub,.row h2,.tag,.facts span,.stat span,.hist .w,.hist .l{font-family:var(--text);text-transform:none;letter-spacing:0}
+label,.ki label:not(.seg label),.check{font:500 15px/1.4 var(--text);color:var(--ink)}
+.sub,h2.sub,.row h2{font-size:15px;font-weight:700;color:var(--ink)}
+.tag,.facts span,.stat span,.hist .w,.hist .l,.hist .d,.pl small,.ranks small,.band small{font-size:13px}
+input,select,textarea{background:#fff;border-color:var(--ink)}
+input::placeholder,textarea::placeholder{color:var(--mut)}
+.err{color:var(--err)}.warn,.card.warn{border-color:var(--must)!important;background:var(--card)}.ki .msg{border-color:var(--err)}
+.tpl:hover{border-color:var(--a)}.sheet{background:rgba(46,26,22,.7)}.sheet .in{background:var(--bg)}
+.nav button.on{color:var(--a)}.nav .plus,.nav .plus.on{color:var(--bg)}
+
+/* Figuren */
+.figur{display:block;flex:none;overflow:visible}
+.mitfigur{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.einladung{text-align:center}.einladung .figur{margin:4px auto}.einladung .einsatz{font:italic 800 21px/1.2 var(--titel);color:var(--a);margin:6px 0 0;overflow-wrap:anywhere}
+.einladung :is(.facts,ul){text-align:left}
+
+/* Spielstand */
+.gap{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:18px 0 4px}
+.gap b{display:block;font-size:clamp(50px,17vw,82px);line-height:.9;letter-spacing:-.05em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.gap b small{font-size:22px;letter-spacing:-.02em;margin-left:6px}.gap b.lang{font-size:clamp(34px,11vw,52px);line-height:1}
+.gap span{display:block;font:800 23px/1.1 var(--titel);letter-spacing:-.02em;margin-top:8px}.gap.vorn b{color:var(--a)}
+.balken{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;margin-top:12px;font-weight:700}
+.balken span{overflow-wrap:anywhere}.balken small{font-weight:400;color:var(--mut)}
+.balken i{grid-column:1/-1;height:14px;border-radius:7px;background:var(--card);overflow:hidden}
+.balken i::before{content:"";display:block;height:100%;width:var(--w);border-radius:7px;background:currentColor;transition:width .5s}
+.balken.a{color:var(--a)}
+
+/* Ergebnis */
+.result,.result.lost,.result.draw{background:var(--card);color:var(--ink)}
+.result .big{font-size:clamp(48px,15vw,72px);line-height:.95}.result h2{font-size:clamp(34px,10vw,42px);line-height:1.05}
+.result em,.flip em{color:var(--a);overflow-wrap:anywhere}.result p{font-family:var(--text);font-size:17px;font-weight:500}
+.result .figur{margin:0 0 6px auto}.result .btn{background:var(--ink);color:var(--bg)}.result .btn.red{background:var(--a)}
+.result .btn{padding:0 12px}
+
+/* Sprüche im Verlauf */
+.feed li.spruch,.ki .feed li.spruch{border:0;justify-content:flex-start}.feed li.spruch .dot{display:none}
+.feed li.spruch>div{flex:0 1 auto;max-width:92%;background:var(--must);color:var(--ink);padding:9px 14px;transform:rotate(-1.5deg)}
+.feed li.spruch.ich{justify-content:flex-end}.feed li.spruch.ich>div{background:var(--a);color:var(--bg);transform:rotate(1deg)}
+.feed li.spruch q{display:block;quotes:none;font:800 20px/1.15 var(--titel);overflow-wrap:anywhere}
+.feed li.spruch b{font-size:14px}.feed li.spruch :is(.mut,.del){color:inherit}
+
+/* Führungswechsel */
+.flip{text-align:left}.flip h2{font-size:clamp(38px,11vw,52px);line-height:1;margin:8px 0;hyphens:manual}
+
+/* Frei gebaute Challenges */
+.ki h2{font-size:24px}.ki .steps{font-family:var(--titel)}.ki .steps li{color:var(--mut)}
+.ki #ki-satz{font-weight:500;background:#fff}
+.ki .band{--f:#ecd5ab}.ki .band.me{--f:#f1c2b2}.ki .band.first{--f:var(--b)}.ki .band.first.me{--f:var(--a)}
+.ki .band b,.ki .poster .win{font-family:var(--titel)}
+.ki .poster,.ki .poster.lost,.ki .poster.non{background:var(--card);color:var(--ink)}
+.ki .poster .win{font-size:clamp(42px,13vw,64px);line-height:.95;color:var(--a)}.ki .poster:is(.lost,.non) .win{color:var(--ink)}
+.ki .poster .figur{margin:0 0 0 auto}.ki .antrag{background:var(--card)}
+.ki .chat .er{background:var(--must);color:var(--ink)}
+
+/* Ergänzung zur Vorlage: lange Wörter umbrechen, Zurück-Link mindestens 13 px */
+h1,h2,h3{overflow-wrap:anywhere}
+.back{font-size:14px}

@@ -13,6 +13,8 @@ Ohne Supabase-Daten in `config.js` läuft die App automatisch im **Demo-Modus** 
 | Datei | Wofür |
 |---|---|
 | `index.html` | Seite und Aussehen |
+| `design.css`, `fonts/` | Design „Handschlag“ (liegt über dem alten Stil in `index.html`) und die Schriften dazu |
+| `figuren.js` | Gezeichnete Figuren zum Einsatz |
 | `app.js` | App-Logik |
 | `templates.js` | Wett-Vorlagen und Einsatz-Vorschläge – hier neue Vorlagen ergänzen |
 | `config.js` | Supabase-Zugangsdaten |
