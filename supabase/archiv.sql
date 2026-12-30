@@ -6,6 +6,7 @@
 -- Erst wenn alle Beteiligten archiviert oder gelöscht haben, räumt der Server auf:
 --   * Hat mindestens eine Person archiviert, bleiben Endstand, Einsatz und Bilanz. Einzelne Einträge, Sprüche und Chat gehen weg.
 --   * Haben alle gelöscht, verschwindet die Challenge ganz.
+-- 90 Tage nach dem Ende kommen abgerechnete Challenges von selbst ins Archiv.
 
 begin;
 
@@ -50,32 +51,14 @@ drop policy if exists "Endstand nur vom Server" on public.bets;
 create policy "Endstand nur vom Server" on public.bets as restrictive for insert to authenticated
   with check (endstand is null and aufgeraeumt_am is null);
 
--- ---------------------------------------------------------------- Ablegen
+-- ---------------------------------------------------------------- Aufräumen
 
--- p_art: 'archiv', 'geloescht' oder null (aus dem Archiv zurückholen)
-create or replace function public.wette_ablegen(p_bet uuid, p_art text)
+-- Räumt auf, sobald alle Beteiligten archiviert oder gelöscht haben. Nur für die beiden Funktionen darunter.
+create or replace function public.wette_aufraeumen(p_bet uuid)
 returns void language plpgsql security definer set search_path = public as $$
-declare b public.bets; ich uuid := auth.uid(); textfelder text[];
+declare b public.bets; textfelder text[];
 begin
   select * into b from public.bets where id = p_bet for update;
-  if not found or ich is null
-    or not (b.creator = ich or coalesce(b.opponent = ich, false) or public.is_member(p_bet))
-    or exists (select 1 from public.ablage where bet_id = p_bet and user_id = ich and art = 'geloescht') then
-    raise exception 'Keine Berechtigung';
-  end if;
-  if b.status <> 'beendet' then raise exception 'Das geht erst, wenn abgerechnet ist'; end if;
-
-  if p_art is null then
-    delete from public.ablage where bet_id = p_bet and user_id = ich;
-    return;
-  end if;
-  if p_art not in ('archiv', 'geloescht') then raise exception 'Unbekannte Ablage'; end if;
-  if p_art = 'geloescht' and exists (select 1 from public.debts where bet_id = p_bet and not paid and ich in (from_user, to_user)) then
-    raise exception 'Der Einsatz ist noch offen. Markiere ihn zuerst in der Bilanz als eingelöst.';
-  end if;
-  insert into public.ablage (bet_id, user_id, art) values (p_bet, ich, p_art)
-    on conflict (bet_id, user_id) do update set art = excluded.art, created_at = now();
-
   -- Fehlt noch jemand? Dann bleibt für alle alles, wie es ist.
   if exists (
     select 1 from (select b.creator as u union select b.opponent union select user_id from public.members where bet_id = p_bet) t
@@ -104,8 +87,61 @@ begin
   delete from public.entries where bet_id = p_bet;
 end $$;
 
-revoke all on function public.wette_ablegen(uuid, text) from public, anon, authenticated;
-grant execute on function public.wette_ablegen(uuid, text) to authenticated;
+-- ---------------------------------------------------------------- Ablegen
+
+-- p_art: 'archiv', 'geloescht' oder null (aus dem Archiv zurückholen)
+create or replace function public.wette_ablegen(p_bet uuid, p_art text)
+returns void language plpgsql security definer set search_path = public as $$
+declare b public.bets; ich uuid := auth.uid();
+begin
+  select * into b from public.bets where id = p_bet for update;
+  if not found or ich is null
+    or not (b.creator = ich or coalesce(b.opponent = ich, false) or public.is_member(p_bet))
+    or exists (select 1 from public.ablage where bet_id = p_bet and user_id = ich and art = 'geloescht') then
+    raise exception 'Keine Berechtigung';
+  end if;
+  if b.status <> 'beendet' then raise exception 'Das geht erst, wenn abgerechnet ist'; end if;
+
+  if p_art is null then
+    delete from public.ablage where bet_id = p_bet and user_id = ich;
+    return;
+  end if;
+  if p_art not in ('archiv', 'geloescht') then raise exception 'Unbekannte Ablage'; end if;
+  if p_art = 'geloescht' and exists (select 1 from public.debts where bet_id = p_bet and not paid and ich in (from_user, to_user)) then
+    raise exception 'Der Einsatz ist noch offen. Markiere ihn zuerst in der Bilanz als eingelöst.';
+  end if;
+  insert into public.ablage (bet_id, user_id, art) values (p_bet, ich, p_art)
+    on conflict (bet_id, user_id) do update set art = excluded.art, created_at = now();
+
+  perform public.wette_aufraeumen(p_bet);
+end $$;
+
+-- Frist: 90 Tage nach dem Ende kommt eine abgerechnete Challenge für alle ins Archiv, die sie noch nicht abgelegt haben.
+-- Wurde später abgerechnet, zählen die 90 Tage ab dem Abrechnen. Offene Einsätze bleiben in der Bilanz.
+-- Die App ruft das beim Öffnen auf. Es betrifft alle fälligen Challenges, auch die von anderen.
+-- Schon aufgeräumte sind ausgenommen: Wer eine davon zurückholt, behält sie in der Liste.
+create or replace function public.archiv_frist()
+returns void language plpgsql security definer set search_path = public as $$
+declare v uuid;
+begin
+  for v in
+    select id from public.bets
+    where status = 'beendet' and aufgeraeumt_am is null
+      and greatest(end_date, coalesce(settled_at, created_at)::date) + 90 <= current_date
+    order by end_date limit 100 for update skip locked
+  loop
+    insert into public.ablage (bet_id, user_id, art)
+      select v, t.u, 'archiv' from (
+        select creator as u from public.bets where id = v union select opponent from public.bets where id = v
+        union select user_id from public.members where bet_id = v) t
+      where t.u is not null
+      on conflict (bet_id, user_id) do nothing;
+    perform public.wette_aufraeumen(v);
+  end loop;
+end $$;
+
+revoke all on function public.wette_ablegen(uuid, text), public.wette_aufraeumen(uuid), public.archiv_frist() from public, anon, authenticated;
+grant execute on function public.wette_ablegen(uuid, text), public.archiv_frist() to authenticated;
 
 commit;
 

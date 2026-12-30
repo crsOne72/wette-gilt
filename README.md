@@ -81,7 +81,7 @@ Optional sind die Secrets `OPENAI_MODEL` (Standard `gpt-6.1-terra`) und `KI_TAGE
 Wer `engine.js`, `dienst.js` oder `bauanleitung.js` ändert, führt danach `node supabase/ki/zusammenbauen.mjs` aus und fügt die neue `index.ts` in Supabase ein.
 
 ### 9. Archivieren und Löschen einschalten
-Im **SQL Editor** den Inhalt von `supabase/archiv.sql` einfügen und **Run** klicken. Das löscht nichts. Danach erscheinen bei abgeschlossenen Wetten die Knöpfe „Archivieren“ und „Löschen“. Ohne diesen Schritt läuft die App wie bisher.
+Im **SQL Editor** den Inhalt von `supabase/archiv.sql` einfügen und **Run** klicken. Das löscht nichts und schadet auch beim zweiten Mal nicht. Nach dem nächsten Öffnen der App räumt die Frist von 90 Tagen alte Wetten auf. Danach erscheinen bei abgeschlossenen Wetten die Knöpfe „Archivieren“ und „Löschen“. Ohne diesen Schritt läuft die App wie bisher.
 
 ## Gut zu wissen
 
@@ -89,7 +89,7 @@ Im **SQL Editor** den Inhalt von `supabase/archiv.sql` einfügen und **Run** kli
 - **Handicap:** Bei Duell-Vorlagen mit Handicap wird der Anteil am eigenen Schnitt gewertet. Beide Schnitte legt der Ersteller fest. Der Gegner sieht sie vor dem Annehmen.
 - **Gruppen:** 3 bis 10 Personen treten per Link bei, wer angelegt hat, startet. Beim Handicap gibt jeder seinen Schnitt selbst an, alle sehen ihn vor dem Start. Den Einsatz löst der Letzte ein oder alle außer dem Sieger. Abrechnen geht ab dem zweiten Tag nach dem Ende, damit alle nachtragen können.
 - **Frei gebaute Challenges:** Die KI schreibt keinen Programmcode, sondern einen Bauplan, den der Dienst prüft. Bis zum Start können alle im Chat Änderungen vorschlagen. Sie gelten erst, wenn alle zustimmen. Fotos speichert die App nicht, sie gehören in eure Chatgruppe. Bei mehreren Siegern steht der Einsatz nicht in der Bilanz.
-- **Archiv und Löschen:** Beides gilt nur für die Person, die es tut, und erst nach dem Abrechnen. Archivierte Wetten zählen weiter in der Bilanz, gelöschte nicht. Löschen geht erst, wenn der eigene Einsatz eingelöst ist. Haben alle archiviert oder gelöscht, bleibt nur der Endstand gespeichert. Haben alle gelöscht, ist die Wette ganz weg. Bei frei gebauten Challenges bleiben im Archiv auch die gezählten Werte, weil die App daraus Endstand und Nebenpreise rechnet.
+- **Archiv und Löschen:** Beides gilt nur für die Person, die es tut, und erst nach dem Abrechnen. Archivierte Wetten zählen weiter in der Bilanz, gelöschte nicht. Löschen geht erst, wenn der eigene Einsatz eingelöst ist. 90 Tage nach dem Ende kommen abgerechnete Wetten von selbst ins Archiv, sobald jemand die App öffnet. Bei späterem Abrechnen zählt die Frist ab dann. Haben alle archiviert oder gelöscht, bleibt nur der Endstand gespeichert. Haben alle gelöscht, ist die Wette ganz weg. Bei frei gebauten Challenges bleiben im Archiv auch die gezählten Werte, weil die App daraus Endstand und Nebenpreise rechnet.
 - **Konto ohne E-Mail:** Wer Browserdaten löscht, verliert den Zugang. Für einen Test ist das in Ordnung.
 - **Kein Geld:** Einsätze werden nur notiert und privat eingelöst. So bleibt die App außerhalb des Glücksspielrechts. Keine Rechtsberatung.
 - **Vor dem öffentlichen Start:** `rechtliches.html` ausfüllen und prüfen lassen.
