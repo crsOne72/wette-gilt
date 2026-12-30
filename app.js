@@ -107,6 +107,8 @@ function supaApi() {
     demo: false,
     kannAblegen: () => ablage,
     ablegen: (id, art) => q(sb.rpc('wette_ablegen', { p_bet: id, p_art: art })),
+    // 90 Tage nach dem Ende von selbst ins Archiv. Fehlt die Funktion in der Datenbank noch, passiert nichts.
+    frist: async () => { try { await sb.rpc('archiv_frist'); } catch (e) {} },
     async init(onChange) {
       const { data } = await sb.auth.getSession();
       uid = data.session ? data.session.user.id : null;
@@ -505,7 +507,7 @@ const neuesteZuerst = (a, b) => String(b.settled_at || b.created_at).localeCompa
 async function vArchiv() {
   chrome(true); loading();
   const bets = (await api.listBets()).filter(b => b.archiv).sort(neuesteZuerst);
-  app.innerHTML = `<a class="back" href="#/">‹ Alle Wetten</a><h1>Archiv</h1><p class="mut">Archivierte Wetten zählen weiter in deiner Bilanz.</p>
+  app.innerHTML = `<a class="back" href="#/">‹ Alle Wetten</a><h1>Archiv</h1><p class="mut">Archivierte Wetten zählen weiter in deiner Bilanz. 90 Tage nach dem Ende kommen abgerechnete Wetten von selbst hierher.</p>
   ${bets.length ? `<ul class="hist">${bets.map(zeile).join('')}</ul>` : '<p>Hier ist noch nichts. Öffne eine abgeschlossene Wette und tippe auf „Archivieren“.</p>'}`;
 }
 async function vLedger() {
@@ -556,6 +558,7 @@ async function start() {
     if (!api.uid()) { let inv = null; if (code) { try { inv = await api.getInvite(code); } catch (e) {} } return vLogin(inv); }
     me = await api.getProfile();
     if (!me) return vName();
+    if (api.frist) await api.frist();
     if (code && !api.demo) return await vInvite(code);
     store.del(PENDING);
     route();
@@ -602,7 +605,7 @@ const A = {
   paid: async d => { try { await api.markPaid(+d.id); route(); toast('Eingelöst. Schuld beglichen.'); } catch (e) { fail(e); } },
   logout: async () => { try { await api.logout(); me = null; location.hash = '#/'; start(); } catch (e) { fail(e); } },
   close: closeSheet,
-  archivAsk: d => sheet(`<h2>Ins Archiv?</h2><p>Die Wette verschwindet aus deiner Liste, zählt aber weiter in deiner Bilanz.</p><p class="mut">Sobald alle Beteiligten archiviert oder gelöscht haben, werden einzelne Einträge, Sprüche und Chat für immer entfernt. Der Endstand bleibt.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="ablegen" data-art="archiv" data-id="${esc(d.id)}">Archivieren</button></div>`),
+  archivAsk: d => sheet(`<h2>Ins Archiv?</h2><p>Die Wette verschwindet aus deiner Liste, zählt aber weiter in deiner Bilanz.</p><p class="mut">Sobald alle Beteiligten archiviert oder gelöscht haben, spätestens nach 90 Tagen, werden einzelne Einträge, Sprüche und Chat für immer entfernt. Der Endstand bleibt.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="ablegen" data-art="archiv" data-id="${esc(d.id)}">Archivieren</button></div>`),
   loeschAsk: d => sheet(`<h2>Wette löschen?</h2><p>Sie verschwindet für dich endgültig und zählt nicht mehr in deiner Bilanz.</p><p class="mut">Die anderen behalten sie, bis sie selbst löschen.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="ablegen" data-art="geloescht" data-id="${esc(d.id)}">Löschen</button></div>`),
   ablegen: async d => { try { await api.ablegen(d.id, d.art); closeSheet(); if (location.hash === '#/') route(); else location.hash = '#/'; toast(d.art === 'archiv' ? 'Im Archiv' : 'Wette gelöscht'); } catch (e) { fail(e); } },
   archivRaus: async d => { try { await api.ablegen(d.id, null); toast('Zurückgeholt'); route(); } catch (e) { fail(e); } },
