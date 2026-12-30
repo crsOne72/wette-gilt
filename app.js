@@ -356,6 +356,18 @@ function vTemplates() {
   <h3 class="sub">Etwas anderes</h3><div class="tpls"><a class="tpl own" href="#/neu/eigene"><b>Eigene Wette</b><span>Alles selbst festlegen</span></a></div>`;
   KI.box();
 }
+let nochmal = null; // Wette, deren Angaben die nächste Revanche übernimmt
+function vorfuellen(b) {
+  const setze = (id, v) => { const e = $(id); if (e && v != null) { e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } };
+  const ich = side(b) === 'creator', tage = Math.max(1, Math.round((pd(b.end_date) - pd(ymd(new Date(b.created_at)))) / 864e5));
+  setze('#c-mode', b.mode); setze('#c-title', b.title); setze('#c-unit', b.unit); setze('#c-target', b.target); setze('#c-stake', b.stake); setze('#c-proof', b.proof);
+  setze('#c-end', ymd(addDays(today(), tage)));
+  if (b.mode === 'solo') setze('#c-who', soloIsMe(b) ? 'creator' : 'opponent');
+  // Die Handicap-Regel hängt das Formular beim Anlegen selbst wieder an
+  setze('#c-rules', (b.rules || []).filter(r => !r.startsWith('Handicap: Gewertet wird')).join('\n'));
+  const hc = $('#c-hc'); if (hc && hasHc(b)) { hc.checked = true; hc.dispatchEvent(new Event('change', { bubbles: true })); setze('#c-bc', ich ? b.base_creator : b.base_opponent); setze('#c-bo', ich ? b.base_opponent : b.base_creator); }
+  $('#app h1').textContent = `Revanche gegen ${rivalName(b)}`;
+}
 function vConfigure(tid) {
   chrome(true);
   const own = tid === 'eigene';
@@ -381,6 +393,7 @@ function vConfigure(tid) {
   <div id="c-paybox" hidden><label for="c-payer">Wer löst den Einsatz ein?</label><select id="c-payer"><option value="letzter">Wer Letzter wird</option><option value="alle">Alle außer dem Sieger</option></select></div>
   <label for="c-rules">Regeln (eine pro Zeile)</label><textarea id="c-rules" rows="4" maxlength="800">${esc(t.rules.join('\n'))}</textarea>
   <p class="err" id="cerr"></p><button class="btn red wide" type="submit">Anlegen und einladen</button></form>`;
+  if (nochmal) { const b = nochmal; nochmal = null; vorfuellen(b); }
 }
 const entryForm = b => `<form class="card" id="entry"><h3>Fortschritt eintragen</h3><label for="amt">Menge (${esc(b.unit)})</label><input id="amt" type="number" inputmode="decimal" step="any" min="0" placeholder="z. B. 5">
     <label for="note">Notiz</label><input id="note" maxlength="200" placeholder="optional, z. B. Link zum Screenshot"><p class="err" id="eerr"></p><button class="btn wide" type="submit">Eintragen</button></form>`;
@@ -421,7 +434,7 @@ function ergebnis(b) {
   const sieg = b.winner === me.id, dran = sieg ? rivalName(b) : me.name;
   return `<section class="result ${!b.winner ? 'draw' : sieg ? '' : 'lost'}"><h2>${b.winner ? F.spruch(b.stake, `<em>${esc(dran)}</em>`) : 'Unentschieden. Das schreit nach Revanche.'}</h2>
   <p>${!b.winner ? 'Kein Einsatz fällig.' : `${sieg ? 'Du hast gewonnen.' : `${esc(rivalName(b))} hat gewonnen.`} Einsatz: <b>${esc(b.stake)}</b>`}</p>${F.svg(b.stake, 150, !sieg)}
-  <a class="btn wide" href="#/bilanz">Zur Bilanz</a></section>`;
+  <button class="btn red wide" data-act="revanche" data-id="${esc(b.id)}">Revanche</button><a class="btn wide" href="#/bilanz">Zur Bilanz</a></section>`;
 }
 async function vBet(id) {
   chrome(true); loading();
@@ -510,6 +523,8 @@ async function start() {
 const reload = () => (me ? route() : start());
 const A = {
   reload,
+  stichel: d => { closeSheet(); return A.talk(d); },
+  revanche: async d => { try { const b = await api.getBet(d.id); if (!b) return; nochmal = b; location.hash = '#/neu/' + (TPL.some(t => t.id === b.template) ? b.template : 'eigene'); } catch (e) { fail(e); } },
   profile: () => { location.hash = '#/profil'; },
   copy: async () => { const v = $('#ilink').value; try { await navigator.clipboard.writeText(v); toast('Link kopiert'); } catch (e) { $('#ilink').select(); toast('Bitte Link markieren und kopieren'); } },
   stake: d => { $('#c-stake').value = STAKES[+d.i]; },
@@ -545,6 +560,10 @@ const A = {
   logout: async () => { try { await api.logout(); me = null; location.hash = '#/'; start(); } catch (e) { fail(e); } },
   close: closeSheet,
   ...KI.aktionen
+};
+// Abstand aus eigener Sicht, null bei allem außer Duellen. Fehler hier dürfen das Eintragen nie stören.
+const abstand = async id => {
+  try { const b = await api.getBet(id); if (!b || b.mode !== 'duell' || !b.opponent) return null; const s = sums(b, await api.entries(id)); return { b, d: r6(mine(b, s).sc - theirs(b, s).sc) }; } catch (e) { return null; }
 };
 const currentBet = () => decodeURIComponent((location.hash || '').replace('#/wette/', ''));
 
@@ -620,7 +639,14 @@ document.addEventListener('submit', async e => {
   if (id === 'entry') {
     const v = parseFloat(String($('#amt').value).replace(',', '.'));
     if (!(v > 0)) { $('#eerr').textContent = 'Bitte eine Menge größer als 0 eingeben.'; return; }
-    try { await api.addEntry(currentBet(), { kind: 'fortschritt', amount: v, note: $('#note').value.trim() }); toast('Eingetragen'); route(); } catch (er) { $('#eerr').textContent = er.message; }
+    const knopf = e.target.querySelector('button[type=submit]'); knopf.disabled = true; // Doppeltippen darf nicht doppelt eintragen
+    try {
+      const bid = currentBet(), vor = await abstand(bid);
+      await api.addEntry(bid, { kind: 'fortschritt', amount: v, note: $('#note').value.trim() });
+      const nach = vor && await abstand(bid); await route();
+      if (nach && vor.d <= 0 && nach.d > 0) sheet(`<div class="flip">${F.svg(nach.b.stake, 130)}<h2>Führungs&shy;wechsel!</h2><p>Du liegst jetzt vor <em>${esc(rivalName(nach.b))}</em>.</p><button class="btn red wide" data-act="stichel" data-t="Na, wie ist die Aussicht von hinten?">„Na, wie ist die Aussicht von hinten?“</button><button class="btn ghost wide" data-act="close">Still genießen</button></div>`);
+      else toast('Eingetragen');
+    } catch (er) { knopf.disabled = false; const f = $('#eerr'); if (f) f.textContent = er.message; }
   }
   if (id === 'talk') {
     const v = $('#talkin').value.trim(); if (!v) return;
