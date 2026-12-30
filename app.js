@@ -243,6 +243,8 @@ const tag = b => (b.mode === 'gruppe' ? 'Gruppe' : b.mode === 'duell' ? 'Duell' 
 const alt = () => { app.innerHTML = '<h1>Bitte neu laden</h1><p class="mut">Die App wurde gerade aktualisiert. Lade die Seite in ein paar Minuten noch einmal.</p>'; };
 const KI = !window.WGKi ? { box() {}, neu: alt, einladung: alt, wette: alt, aktionen: {}, absenden: () => false, bearbeitet: () => false } : window.WGKi({ $, esc, api: () => api, me: () => me, app, toast, sheet, closeSheet, route: () => route(), chrome, when, inviteLink, people, ymd, addDays, pd,
   beigetreten: id => { store.del(PENDING); history.replaceState(null, '', baseUrl() + '#/wette/' + id); route(); toast('Du bist dabei!'); } });
+// Fehlt figuren.js, etwa wegen einer alten index.html im Speicher, läuft die App ohne Figuren weiter
+const F = window.WGFiguren || { svg: () => '', spruch: (e, n) => `Du bist dran, ${n}.` };
 const wonBy = (b, uid) => b.winner === uid || (b.sieger || []).includes(uid);
 
 function progress(b, s, big) {
@@ -261,11 +263,15 @@ function table(b, rows, max) {
   return `<ol class="ranks">${shown.map(x => { const own = x.user_id === me.id; return `<li class="${own ? 'me' : ''}"><i>${x.rank}</i><div><span>${esc(own ? myName : x.name)}</span><div class="bar"><i class="${own ? 'a' : 'b'}" style="width:${x.sc / mx * 100}%"></i></div></div><b>${hasHc(b) ? `${n1(x.sc)} %<small>${n1(x.v)} von ${n1(x.base)} ${esc(b.unit)}</small>` : `${n1(x.v)}<small>${esc(b.unit)}</small>`}</b></li>`; }).join('')}</ol>`;
 }
 function bands(b, s) {
-  const m = mine(b, s), t = theirs(b, s), tot = m.sc + t.sc, pct = tot > 0 ? Math.max(6, Math.min(94, m.sc / tot * 100)) : 50;
-  const val = x => hasHc(b) ? n1(x.sc) + ' %' : n1(x.v);
-  const sub = x => hasHc(b) ? `${n1(x.v)} ${esc(b.unit)} · vom eigenen Schnitt` : esc(b.unit);
-  return `<section class="bands" aria-label="Spielstand"><div class="band a"><span>${esc(myName)}<small>${sub(m)}</small></span><b>${val(m)}</b></div><div class="band b"><span>${esc(rivalName(b))}<small>${sub(t)}</small></span><b>${val(t)}</b></div></section>
-  <div class="tug" role="img" aria-label="Anteil am Spielstand"><i class="a" style="width:${pct}%"></i><i class="b"></i></div>`;
+  const m = mine(b, s), t = theirs(b, s), hc = hasHc(b), d = r6(m.sc - t.sc), mx = Math.max(m.sc, t.sc, 1);
+  // Mit Handicap: Prozentpunkte zurück in die Einheit dessen, der hinten liegt
+  const basis = (side(b) === 'creator') === (d < 0) ? +b.base_creator : +b.base_opponent;
+  const weg = Math.max(.1, Math.ceil(Math.abs(d) * (hc ? basis / 100 : 1) * 10 - 1e-6) / 10);
+  const zahl = d ? n1(weg) : 'Gleichstand', wer = esc(rivalName(b));
+  const text = !d ? 'Der nächste Eintrag entscheidet.' : d < 0 ? 'fehlen dir bis zum Gleichstand' : hc ? `fehlen ${wer} bis zum Gleichstand` : `Vorsprung auf ${wer}`;
+  const kopf = b.status !== 'aktiv' ? '' : `<div class="gap ${d > 0 ? 'vorn' : ''}"><div><b class="${zahl.length > 5 ? 'lang' : ''}">${zahl}${d ? `<small>${esc(b.unit)}</small>` : ''}</b><span>${text}</span></div>${F.svg(b.stake, 92, d < 0)}</div>`;
+  const balken = (n, x, k) => `<div class="balken ${k}"><span>${esc(n)}</span><span>${n1(x.v)} ${esc(b.unit)}${hc ? ` <small>${n1(x.sc)} % vom Schnitt</small>` : ''}</span><i style="--w:${x.sc / mx * 100}%"></i></div>`;
+  return `<section aria-label="Spielstand">${kopf}${balken(myName, m, 'a')}${balken(rivalName(b), t, 'b')}</section>`;
 }
 function record(bets) {
   let w = 0, l = 0; const rivals = {};
@@ -303,7 +309,7 @@ async function vInvite(code) {
   if (inv.mode === 'gruppe') return vGroupInvite(inv, code);
   const who = inv.mode === 'solo' ? (inv.solo_side === 'opponent' ? 'Du musst es schaffen.' : `${esc(inv.creator_name)} muss es schaffen, du wettest dagegen.`) : 'Wer am Ende mehr hat, gewinnt.';
   app.innerHTML = `<span class="tag">Einladung</span><h1>${esc(inv.creator_name)} fordert dich heraus</h1>
-  <div class="card"><h2>${esc(inv.title)}</h2><p>${who}${inv.mode === 'solo' ? ` Ziel: <b>${n1(inv.target)} ${esc(inv.unit)}</b>.` : ''}</p>
+  <div class="card einladung"><h2>${esc(inv.title)}</h2>${F.svg(inv.stake, 136)}<p class="einsatz">Es geht um: ${esc(inv.stake)}</p><p>${who}${inv.mode === 'solo' ? ` Ziel: <b>${n1(inv.target)} ${esc(inv.unit)}</b>.` : ''}</p>
   <div class="facts"><div><span>Ende</span><b>${fmt(inv.end_date)}</b></div><div><span>Nachweis</span><b>${esc(inv.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(inv.stake)}</b></div></div>
   ${inv.hc_type === 'prozent' ? `<p class="small"><b>Handicap:</b> Gewertet wird der Anteil am eigenen Schnitt. ${esc(inv.creator_name)}: ${n1(inv.base_creator)} ${esc(inv.unit)}, du: ${n1(inv.base_opponent)} ${esc(inv.unit)}.</p>` : ''}
   <b>Regeln</b><ul>${(inv.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>
@@ -330,15 +336,16 @@ async function vList() {
   const card = b => {
     const grp = b.mode === 'gruppe', s = sums(b, byBet[b.id] || []), dl = daysLeft(b.end_date);
     const right = b.status === 'offen' ? `<span class="tag wait">${grp ? 'wartet auf Start' : 'wartet auf Annahme'}</span>` : b.status === 'abgelehnt' ? '<span class="tag">abgelehnt</span>' : b.status === 'beendet' ? (b.plan ? (wonBy(b, me.id) ? 'gewonnen' : 'beendet') : grp && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner ? (b.winner === me.id ? 'gewonnen' : 'verloren') : 'unentschieden') : (dl >= 0 ? `noch ${dl} Tage` : 'abrechnen');
-    return `<a class="card ch" href="#/wette/${esc(b.id)}"><div class="row"><span class="tag">${tag(b)}</span><span class="mut small">${right}</span></div><h3>${esc(b.title)}</h3><p class="mut" style="margin:0">${grp ? people(b.members.length) : 'gegen ' + esc(rivalName(b))}</p>${!b.plan && (b.status === 'aktiv' || b.status === 'beendet') ? (grp ? table(b, ranking(b, byBet[b.id] || []), 3) : progress(b, s, false)) : ''}<p class="mut">Einsatz: ${esc(b.stake)}</p></a>`;
+    return `<a class="card ch" href="#/wette/${esc(b.id)}"><div class="row"><span class="tag">${tag(b)}</span><span class="mut small">${right}</span></div><div class="mitfigur"><h3>${esc(b.title)}</h3>${F.svg(b.stake, 56, b.status === 'beendet' && !wonBy(b, me.id))}</div><p class="mut" style="margin:0">${grp ? people(b.members.length) : 'gegen ' + esc(rivalName(b))}</p>${!b.plan && (b.status === 'aktiv' || b.status === 'beendet') ? (grp ? table(b, ranking(b, byBet[b.id] || []), 3) : progress(b, s, false)) : ''}<p class="mut">Einsatz: ${esc(b.stake)}</p></a>`;
   };
   const act = bets.filter(b => b.status === 'aktiv'), open = bets.filter(b => b.status === 'offen' || b.status === 'abgelehnt'), done = bets.filter(b => b.status === 'beendet');
   const wl = rec.w + rec.l ? rec.w / (rec.w + rec.l) * 100 : 50;
-  app.innerHTML = `<section class="board" aria-label="Deine Bilanz"><div class="vs"><div><span class="nm">Du</span><b class="a">${rec.w}</b></div><i>:</i><div><b class="b">${rec.l}</b><span class="nm">Gegner</span></div></div><div class="tug" role="img" aria-label="Siege gegen Niederlagen"><i class="a" style="width:${Math.max(6, Math.min(94, wl))}%"></i><i class="b"></i></div><p>Hallo ${esc(me.name)}. ${act.length ? `${act.length} ${act.length === 1 ? 'Wette läuft' : 'Wetten laufen'}.` : 'Zeit für eine Wette.'}</p></section>
+  app.innerHTML = `<h1>Hallo ${esc(me.name)}.</h1><p class="mut">${act.length ? `${act.length} ${act.length === 1 ? 'Wette läuft' : 'Wetten laufen'}.` : 'Zeit für eine Wette.'}</p>
   <div class="row"><h2>Laufende Wetten</h2><button class="pill" data-act="reload">Aktualisieren</button></div>
   ${act.length ? act.map(card).join('') : `<div class="card"><p style="margin:0">Noch keine laufende Wette. Such dir eine Vorlage aus und schick den Link an einen Freund oder deine Gruppe.</p><a class="btn red wide" href="#/neu">Erste Wette starten</a></div>`}
   ${open.length ? `<h3 class="sub">Einladungen</h3>${open.map(card).join('')}` : ''}
-  ${done.length ? `<h3 class="sub">Abgeschlossen</h3>${done.map(card).join('')}` : ''}`;
+  ${done.length ? `<h3 class="sub">Abgeschlossen</h3>${done.map(card).join('')}` : ''}
+  <section class="board" aria-label="Deine Bilanz"><div class="vs"><div><span class="nm">Du</span><b class="a">${rec.w}</b></div><i>:</i><div><b class="b">${rec.l}</b><span class="nm">Gegner</span></div></div><div class="tug" role="img" aria-label="Siege gegen Niederlagen"><i class="a" style="width:${Math.max(6, Math.min(94, wl))}%"></i><i class="b"></i></div><p>Deine Bilanz aus allen Duellen</p></section>`;
 }
 function vTemplates() {
   chrome(true);
@@ -381,7 +388,7 @@ function feedHtml(b, es) {
   const live = b.status === 'aktiv';
   return `${live ? `<h3 class="sub">Verlauf</h3><div class="chips">${['Kauf schon mal den Einsatz.', 'Das holst du nie auf.', 'Respekt. Reicht aber nicht.'].map(x => `<button class="chip" data-act="talk" data-t="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <form id="talk" class="linkbox"><input id="talkin" maxlength="200" placeholder="Spruch schreiben …" aria-label="Spruch"><button class="btn" type="submit">Senden</button></form>` : '<h3 class="sub">Verlauf</h3>'}
-  <ul class="feed">${es.length ? es.map(e => { const own = e.user_id === me.id; return `<li><i class="dot ${own ? 'a' : 'b'}"></i><div><b>${esc(nameOf(b, e.user_id))}</b> ${e.kind === 'fortschritt' ? `+${n1(e.amount)} ${esc(b.unit)}${e.note ? ' · ' + esc(e.note) : ''}` : '„' + esc(e.note) + '“'}<span class="mut small"> · ${when(e.created_at)}</span>${own && live && (e.kind === 'spruch' || canTrack(b)) ? ` <button class="del" data-act="delEntry" data-id="${esc(e.id)}">löschen</button>` : ''}</div></li>`; }).join('') : '<li class="mut">Noch nichts passiert.</li>'}</ul>`;
+  <ul class="feed">${es.length ? es.map(e => { const own = e.user_id === me.id; return `<li class="${e.kind === 'spruch' ? 'spruch' : ''} ${own ? 'ich' : ''}"><i class="dot ${own ? 'a' : 'b'}"></i><div><b>${esc(nameOf(b, e.user_id))}</b> ${e.kind === 'fortschritt' ? `+${n1(e.amount)} ${esc(b.unit)}${e.note ? ' · ' + esc(e.note) : ''}` : `<q>„${esc(e.note)}“</q>`}<span class="mut small"> · ${when(e.created_at)}</span>${own && live && (e.kind === 'spruch' || canTrack(b)) ? ` <button class="del" data-act="delEntry" data-id="${esc(e.id)}">löschen</button>` : ''}</div></li>`; }).join('') : '<li class="mut">Noch nichts passiert.</li>'}</ul>`;
 }
 function vGroup(b, es) {
   const live = b.status === 'aktiv', open = b.status === 'offen', host = b.creator === me.id, n = b.members.length, st = canSettle(b);
@@ -410,6 +417,12 @@ function vGroup(b, es) {
   ${open ? '' : feedHtml(b, es)}
   ${live ? `<button class="btn ${st.ok ? 'red' : 'ghost'} wide" data-act="settleAsk" data-group="1" data-id="${esc(b.id)}"${st.ok ? '' : ' disabled'}>Jetzt abrechnen</button>${st.why ? `<p class="mut small">${esc(st.why)}</p>` : ''}` : ''}`;
 }
+function ergebnis(b) {
+  const sieg = b.winner === me.id, dran = sieg ? rivalName(b) : me.name;
+  return `<section class="result ${!b.winner ? 'draw' : sieg ? '' : 'lost'}"><h2>${b.winner ? F.spruch(b.stake, `<em>${esc(dran)}</em>`) : 'Unentschieden. Das schreit nach Revanche.'}</h2>
+  <p>${!b.winner ? 'Kein Einsatz fällig.' : `${sieg ? 'Du hast gewonnen.' : `${esc(rivalName(b))} hat gewonnen.`} Einsatz: <b>${esc(b.stake)}</b>`}</p>${F.svg(b.stake, 150, !sieg)}
+  <a class="btn wide" href="#/bilanz">Zur Bilanz</a></section>`;
+}
 async function vBet(id) {
   chrome(true); loading();
   const b = await api.getBet(id);
@@ -430,12 +443,12 @@ async function vBet(id) {
     ${api.demo ? `<button class="btn ghost wide" data-act="demoAccept" data-id="${esc(b.id)}">Demo: Marco nimmt an</button>` : ''}
     <button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette zurückziehen</button></div>` : ''}
   ${b.status === 'abgelehnt' ? `<div class="card warn"><p style="margin:0">Die Einladung wurde abgelehnt.</p><button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette löschen</button></div>` : ''}
-  <div class="facts"><div><span>Ende</span><b>${fmt(b.end_date)}</b></div><div><span>Nachweis</span><b>${esc(b.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(b.stake)}</b></div></div>
+  ${b.status === 'beendet' ? ergebnis(b) : ''}
   ${b.status !== 'offen' && b.status !== 'abgelehnt' ? (b.mode === 'duell' && b.opponent ? bands(b, s) : progress(b, s, true)) : ''}
-  ${leadTxt ? `<p class="say" style="margin-top:14px">${leadTxt}</p>` : ''}${who ? `<p class="mut">${who}</p>` : ''}
-  <details class="rules"><summary>Regeln (${(b.rules || []).length})</summary><ul>${(b.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
-  ${b.status === 'beendet' ? `<div class="result ${b.winner ? (b.winner === me.id ? '' : 'lost') : 'draw'}"><div class="big">${b.winner ? (b.winner === me.id ? 'Sieg.' : 'Verloren.') : 'Remis.'}</div><p>${b.winner ? (b.winner === me.id ? esc(rivalName(b)) + ' schuldet dir' : 'Du schuldest ' + esc(rivalName(b))) + ': <b>' + esc(b.stake) + '</b>' : 'Kein Einsatz fällig.'}</p><a class="btn wide" href="#/bilanz">Zur Bilanz</a></div>` : ''}
+  ${leadTxt ? `<p style="margin:12px 0 0">${leadTxt}</p>` : ''}${who ? `<p class="mut">${who}</p>` : ''}
   ${canLog ? entryForm(b) : ''}
+  <div class="facts"><div><span>Ende</span><b>${fmt(b.end_date)}</b></div><div><span>Nachweis</span><b>${esc(b.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(b.stake)}</b></div></div>
+  <details class="rules"><summary>Regeln (${(b.rules || []).length})</summary><ul>${(b.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
   ${live && api.demo ? `<button class="btn ghost wide" data-act="demoRival" data-id="${esc(b.id)}">Demo: Marco trägt etwas ein</button>` : ''}
   ${feedHtml(b, es)}
   ${live ? `<button class="btn ${st.ok ? 'red' : 'ghost'} wide" data-act="settleAsk" data-id="${esc(b.id)}"${st.ok ? '' : ' disabled'}>Jetzt abrechnen</button>${st.why ? `<p class="mut small">${esc(st.why)}</p>` : ''}${api.demo ? '<p class="mut small">Im Demo-Modus geht Abrechnen jederzeit.</p>' : ''}` : ''}`;
@@ -450,7 +463,7 @@ async function vLedger() {
   app.innerHTML = `${top ? `<section class="board" aria-label="Erzrivale"><div class="vs"><div><span class="nm">Du</span><b class="a">${top[1].w}</b></div><i>:</i><div><b class="b">${top[1].l}</b><span class="nm">${esc(top[0])}</span></div></div><div class="tug" role="img" aria-label="Bilanz gegen deinen Erzrivalen"><i class="a" style="width:${top[1].w + top[1].l ? Math.max(6, Math.min(94, top[1].w / (top[1].w + top[1].l) * 100)) : 50}%"></i><i class="b"></i></div><p>Dein Erzrivale</p></section>` : '<h1>Bilanz</h1>'}
   <div class="stats"><div class="stat"><b>${done.length}</b><span>abgeschlossene Wetten</span></div><div class="stat"><b>${quote} %</b><span>Siegquote im Duell</span></div></div>
   <h2 class="sub">Offene Einsätze</h2>
-  ${open.length ? open.map(d => `<div class="card debt"><div><b>${d.from_user === me.id ? 'Du schuldest ' + esc(d.t && d.t.name) : esc(d.f && d.f.name) + ' schuldet dir'}</b> ${esc(d.what)}<p class="mut">aus: ${esc(d.b && d.b.title)}</p></div><button class="btn" data-act="paid" data-id="${esc(d.id)}">Eingelöst</button></div>`).join('') : '<div class="card mut">Alles beglichen.</div>'}
+  ${open.length ? open.map(d => `<div class="card debt">${F.svg(d.what, 60, d.from_user === me.id)}<div style="flex:1"><b>${d.from_user === me.id ? 'Du schuldest ' + esc(d.t && d.t.name) : esc(d.f && d.f.name) + ' schuldet dir'}</b> ${esc(d.what)}<p class="mut">aus: ${esc(d.b && d.b.title)}</p></div><button class="btn" data-act="paid" data-id="${esc(d.id)}">Eingelöst</button></div>`).join('') : '<div class="card mut">Alles beglichen.</div>'}
   ${Object.keys(rec.rivals).length > 1 ? `<h3 class="sub">Gegen wen</h3><ul class="hist">${Object.entries(rec.rivals).map(([n, r]) => `<li><span class="d">${r.n} Wetten</span><span>${esc(n)}</span><span>${r.w}:${r.l}</span></li>`).join('')}</ul>` : ''}
   <h3 class="sub">Ewige Bilanz</h3>${done.length ? `<ul class="hist">${done.map(b => `<li><span class="d">${fmtS(b.settled_at || b.created_at)}</span><a href="#/wette/${esc(b.id)}">${esc(b.title)}</a><span class="${wonBy(b, me.id) ? 'w' : b.winner ? 'l' : ''}">${b.plan ? (wonBy(b, me.id) ? 'Sieg' : placeOf(b) ? `Platz ${placeOf(b)} von ${b.members.length}` : 'Beendet') : b.mode === 'gruppe' && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner === me.id ? 'Sieg' : b.winner ? 'Niederlage' : 'Remis'}</span></li>`).join('')}</ul>` : '<p class="mut">Noch keine abgeschlossene Wette.</p>'}
   ${paid.length ? `<p class="mut small">${paid.length} ${paid.length === 1 ? 'Einsatz' : 'Einsätze'} schon eingelöst.</p>` : ''}`;

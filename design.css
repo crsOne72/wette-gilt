@@ -78,5 +78,5 @@ input::placeholder,textarea::placeholder{color:var(--mut)}
 .ki .chat .er{background:var(--must);color:var(--ink)}
 
 /* Ergänzung zur Vorlage: lange Wörter umbrechen, Zurück-Link mindestens 13 px */
-h1,h2,h3{overflow-wrap:anywhere}
+h1,h2,h3,.result,.gap span{overflow-wrap:anywhere}
 .back{font-size:14px}
