@@ -4,6 +4,7 @@ window.WGKi = function (ctx) {
 'use strict';
 const { $, esc, api, me, app, toast, sheet, closeSheet, route, chrome, when, inviteLink, people, ymd, addDays, pd } = ctx;
 const E = window.WGEngine;
+const F = window.WGFiguren || { svg: () => '' };
 const de = x => (Math.round(x * 100) / 100).toLocaleString('de-DE');
 const p2 = n => String(n).padStart(2, '0');
 const zeit = s => { const v = s < 0 ? '−' : ''; s = Math.round(Math.abs(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return v + (h ? h + ':' + p2(m) : m) + ':' + p2(s % 60); };
@@ -202,7 +203,7 @@ function verlauf() {
     return e.status === 'offen' ? k('Bestätigen', 'ok') : e.status === 'bestritten' ? (e.geprueft_von === ich ? k('Doch gültig', 'ok') : '') : k('Anzweifeln', 'bestritten');
   };
   return `<h2>Verlauf</h2><ul class="list feed">${T.map(({ e, x, zeit }) => {
-    if (x) return `<li><div><b>${esc(name(S, x.user_id))}</b> <span class="mut small">${when(zeit)}</span><p>„${esc(x.note)}“</p></div></li>`;
+    if (x) return `<li class="spruch ${x.user_id === ich ? 'ich' : ''}"><div><b>${esc(name(S, x.user_id))}</b> <span class="mut small">${when(zeit)}</span><q>„${esc(x.note)}“</q></div></li>`;
     const w = e.art === 'spiel' ? `${esc(name(S, e.a))} gegen ${esc(name(S, e.b))} <b>${e.ta}:${e.tb}</b>` : e.zu ? (e.art === 'tipp' ? 'hat getippt' : `hat ${esc(dich(S, e.fuer))} bewertet`) : p.felder.map(f => { const t = feldText(f, e.werte[f.id]); return t && `<span class="mut">${esc(f.name.replace(/[?:]$/, ''))}</span> ${esc(t)}`; }).filter(Boolean).join(' · ');
     const art = e.art === 'ergebnis' ? ' Ergebnis' : e.art === 'bewertung' && !e.zu ? ' über ' + esc(dich(S, e.fuer)) : '';
     const st = e.status === 'offen' ? ', wartet auf Bestätigung' : e.status === 'bestritten' ? `, angezweifelt von ${esc(name(S, e.geprueft_von).replace(/^Du$/, 'dir'))}, zählt nicht` : '';
@@ -214,7 +215,7 @@ function ende() {
   const v = best && best.wert != null ? (p.handicap ? de(Math.round(best.wert)) + ' % vom Normalwert' : form(best.wert, W.format, W.einheit)) : '';
   const oben = g ? (sieg.length ? 'Geschafft' : 'Verfehlt') : sieg.length ? und(sieg.map(s => name(S, s))) : 'Niemand';
   const unten = g ? `${form(r.summe, W.format)} von ${form(p.ziel.wert, W.format, W.einheit)}` : !sieg.length ? 'Diesmal gibt es keinen Sieger.' : p.siegertitel + (p.ziel && p.ziel.art === 'jeder' ? '' : ', ' + v);
-  return `<section class="poster ${g ? (sieg.length ? '' : 'lost') : !sieg.length ? 'non' : dabei ? '' : 'lost'}"><div class="win">${esc(oben)}</div><p>${esc(unten)}</p></section>
+  return `<section class="poster ${g ? (sieg.length ? '' : 'lost') : !sieg.length ? 'non' : dabei ? '' : 'lost'}"><div class="win">${esc(oben)}</div><p>${esc(unten)}</p>${F.svg(p.einsatz, 140, !(g ? sieg.length : dabei))}</section>
   <p class="lead"><b>Einsatz: ${esc(p.einsatz)}</b></p>${!g && r.zahler.length ? `<p class="mut">Fällig für ${esc(und(r.zahler.map(z => (z === ich ? 'dich' : name(S, z)))))}.${sieg.length === 1 ? ' Steht in der Bilanz.' : ''}</p>` : ''}
   ${baender(p, S, r, true, ich)}
   ${r.preise.length ? `<h2>Nebenpreise</h2><ul class="list pre">${r.preise.map(x => `<li><span>${esc(x.titel)}<br><span class="mut small">${esc(form(x.wert, x.format, x.einheit))}</span></span><b>${esc(und(x.wer.map(w => name(S, w))))}</b></li>`).join('')}</ul>` : ''}

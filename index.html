@@ -3,12 +3,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Wette gilt.</title>
 <meta name="description" content="Wetten und Challenges unter Freunden – fair geregelt, getrackt und abgerechnet.">
-<meta name="theme-color" content="#0F0F0E">
+<meta name="theme-color" content="#E4EAE6">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="ki.css">
 <style>
 /* Wette gilt. – Arena: dunkel, Limette (du) gegen Orange (Gegner), Bricolage Grotesque + JetBrains Mono */
@@ -79,7 +77,8 @@ label{display:block;font:400 11px var(--mono);text-transform:uppercase;letter-sp
 #toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:22px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s;z-index:10;max-width:90vw}#toast.on{opacity:1}
 footer{margin-top:34px;font-size:13px;color:var(--mut);text-align:center}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-</style></head><body>
+</style>
+<link rel="stylesheet" href="design.css"></head><body>
 <div class="wrap">
 <header class="top"><a class="logo" href="#/">wette gilt<i>.</i></a><button class="pill" id="me" data-act="profile" hidden>Profil</button></header>
 <div id="demo" class="demo" hidden>Demo-Modus: Daten bleiben nur auf diesem Gerät, „Marco“ ist gespielt.</div>
@@ -94,6 +93,7 @@ footer{margin-top:34px;font-size:13px;color:var(--mut);text-align:center}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="engine.js"></script>
 <script src="beispiele.js"></script>
+<script src="figuren.js"></script>
 <script src="ki.js"></script>
 <script src="app.js"></script>
 </body></html>
