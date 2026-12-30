@@ -34,6 +34,8 @@ function sums(b, entries) {
     if (e.kind !== 'fortschritt' || e.amount == null) return;
     if (e.user_id === b.creator) s.c += +e.amount; else if (e.user_id === b.opponent) s.o += +e.amount;
   });
+  // Aufgeräumt im Archiv: Es gibt nur noch die Summen
+  if (b.endstand) { s.c = +b.endstand[b.creator] || 0; s.o = +b.endstand[b.opponent] || 0; }
   s.sc = s.c; s.so = s.o;
   if (b.mode === 'duell' && b.hc_type === 'prozent' && b.base_creator > 0 && b.base_opponent > 0) {
     s.sc = s.c / b.base_creator * 100; s.so = s.o / b.base_opponent * 100;
@@ -52,7 +54,7 @@ const r6 = x => Math.round(x * 1e6) / 1e6; // 0,1 + 0,2 soll wie auf dem Server 
 function ranking(b, entries) {
   const rows = (b.members || []).map(m => {
     const es = entries.filter(e => e.kind === 'fortschritt' && e.amount != null && e.user_id === m.user_id);
-    const v = r6(es.reduce((x, e) => x + +e.amount, 0));
+    const v = r6(b.endstand ? +b.endstand[m.user_id] || 0 : es.reduce((x, e) => x + +e.amount, 0));
     return { ...m, v, sc: b.hc_type === 'prozent' ? r6(v / m.base * 100) : v, last: es.length ? Math.max(...es.map(e => +new Date(e.created_at))) : Infinity };
   });
   if (b.winner) return rows.map(x => ({ ...x, rank: x.place })).sort((x, y) => x.rank - y.rank);
@@ -93,9 +95,18 @@ function supaApi() {
     const ms = await q(sb.from('members').select('*, p:profiles!members_user_id_fkey(name)').in('bet_id', ids).order('joined_at'));
     return bets.map(b => b.mode === 'gruppe' ? { ...b, members: ms.filter(m => m.bet_id === b.id).map(m => ({ ...m, name: (m.p && m.p.name) || '?' })) } : b);
   };
+  // Eigene Ablage nur lesen, wenn es sie gibt: So läuft die App auch ohne archiv.sql weiter
+  let ablage = false;
+  const withAblage = async bets => {
+    const { data, error } = await sb.from('ablage').select('bet_id,art');
+    ablage = !error;
+    return error ? bets : bets.map(b => ({ ...b, archiv: data.some(a => a.bet_id === b.id && a.art === 'archiv') }));
+  };
   let uid = null;
   return {
     demo: false,
+    kannAblegen: () => ablage,
+    ablegen: (id, art) => q(sb.rpc('wette_ablegen', { p_bet: id, p_art: art })),
     async init(onChange) {
       const { data } = await sb.auth.getSession();
       uid = data.session ? data.session.user.id : null;
@@ -110,8 +121,8 @@ function supaApi() {
     logout: () => q(sb.auth.signOut()),
     getProfile: () => q(sb.from('profiles').select('id,name').eq('id', uid).maybeSingle()),
     saveProfile: name => q(sb.from('profiles').upsert({ id: uid, name })),
-    listBets: async () => withMembers(await q(sb.from('bets').select(BET).order('created_at', { ascending: false }))),
-    getBet: async id => { const b = await q(sb.from('bets').select(BET).eq('id', id).maybeSingle()); return b ? (await withMembers([b]))[0] : null; },
+    listBets: async () => withAblage(await withMembers(await q(sb.from('bets').select(BET).order('created_at', { ascending: false })))),
+    getBet: async id => { const b = await q(sb.from('bets').select(BET).eq('id', id).maybeSingle()); return b ? (await withAblage(await withMembers([b])))[0] : null; },
     entries: id => q(sb.from('entries').select('*').eq('bet_id', id).order('created_at', { ascending: false })),
     allEntries: ids => ids.length ? q(sb.from('entries').select('bet_id,user_id,amount,kind,created_at').in('bet_id', ids).eq('kind', 'fortschritt')) : Promise.resolve([]),
     createBet: b => q(sb.from('bets').insert(b).select('id,invite_code').single()),
@@ -166,6 +177,22 @@ function demoApi() {
   const find = id => S.bets.find(b => b.id === id);
   return {
     demo: true,
+    kannAblegen: () => true,
+    // Die Demo-Freunde räumen immer sofort mit auf
+    ablegen: async (id, art) => {
+      const b = find(id);
+      if (art === 'geloescht') {
+        if (S.debts.some(d => d.bet_id === id && !d.paid && [d.from_user, d.to_user].includes(ME))) throw new Error('Der Einsatz ist noch offen. Markiere ihn zuerst in der Bilanz als eingelöst.');
+        ['bets', 'entries', 'debts'].forEach(k => { S[k] = S[k].filter(x => (k === 'bets' ? x.id : x.bet_id) !== id); });
+      } else {
+        b.archiv = art === 'archiv';
+        if (b.archiv && !b.aufgeraeumt_am) {
+          b.endstand = {}; S.entries.filter(e => e.bet_id === id && e.kind === 'fortschritt').forEach(e => { b.endstand[e.user_id] = (b.endstand[e.user_id] || 0) + e.amount; });
+          b.aufgeraeumt_am = now(); S.entries = S.entries.filter(e => e.bet_id !== id);
+        }
+      }
+      save();
+    },
     init: async () => ME,
     uid: () => ME,
     email: async () => 'demo@beispiel.de',
@@ -239,9 +266,15 @@ const people = n => `${n} ${n === 1 ? 'Person' : 'Personen'}`;
 const placeOf = b => { const m = (b.members || []).find(x => x.user_id === me.id); return m && m.place; };
 const tag = b => (b.mode === 'gruppe' ? 'Gruppe' : b.mode === 'duell' ? 'Duell' : 'Ziel-Wette') + (hasHc(b) ? ' <span class="tag hc">Handicap</span>' : '');
 
+// Archivieren und Löschen für abgeschlossene Wetten, auch von ki.js benutzt
+const zurueck = b => b.archiv ? '<a class="back" href="#/archiv">‹ Archiv</a>' : '<a class="back" href="#/">‹ Alle Wetten</a>';
+const ablageKnoepfe = b => b.status !== 'beendet' || !api.kannAblegen() ? '' : `<div class="two ablage"><button class="btn ghost" data-act="${b.archiv ? 'archivRaus' : 'archivAsk'}" data-id="${esc(b.id)}">${b.archiv ? 'Zurückholen' : 'Archivieren'}</button><button class="btn ghost" data-act="loeschAsk" data-id="${esc(b.id)}">Löschen</button></div>`;
+const AUFGERAEUMT = 'Im Archiv aufgeräumt: Einzelne Einträge und Sprüche sind weg, der Endstand bleibt.';
+const abgelaufen = b => b.status === 'offen' && !b.plan && daysLeft(b.end_date) < 0;
+
 // Fehlt ki.js, etwa weil der Browser noch die alte index.html im Speicher hat, läuft der Rest der App weiter
 const alt = () => { app.innerHTML = '<h1>Bitte neu laden</h1><p class="mut">Die App wurde gerade aktualisiert. Lade die Seite in ein paar Minuten noch einmal.</p>'; };
-const KI = !window.WGKi ? { box() {}, neu: alt, einladung: alt, wette: alt, aktionen: {}, absenden: () => false, bearbeitet: () => false } : window.WGKi({ $, esc, api: () => api, me: () => me, app, toast, sheet, closeSheet, route: () => route(), chrome, when, inviteLink, people, ymd, addDays, pd,
+const KI = !window.WGKi ? { box() {}, neu: alt, einladung: alt, wette: alt, aktionen: {}, absenden: () => false, bearbeitet: () => false } : window.WGKi({ $, esc, api: () => api, me: () => me, app, toast, sheet, closeSheet, route: () => route(), chrome, when, inviteLink, people, zurueck, ablageKnoepfe, ymd, addDays, pd,
   beigetreten: id => { store.del(PENDING); history.replaceState(null, '', baseUrl() + '#/wette/' + id); route(); toast('Du bist dabei!'); } });
 // Fehlt figuren.js, etwa wegen einer alten index.html im Speicher, läuft die App ohne Figuren weiter
 const F = window.WGFiguren || { svg: () => '', spruch: (e, n) => `Du bist dran, ${n}.` };
@@ -329,22 +362,23 @@ function vGroupInvite(inv, code) {
 async function vList() {
   chrome(true); loading();
   const bets = await api.listBets();
-  const ids = bets.filter(b => b.status !== 'abgelehnt').map(b => b.id);
+  const ids = bets.filter(b => b.status !== 'abgelehnt' && !b.archiv && !b.endstand).map(b => b.id);
   const ents = await api.allEntries(ids);
   const byBet = {}; ents.forEach(e => { (byBet[e.bet_id] = byBet[e.bet_id] || []).push(e); });
   const rec = record(bets);
   const card = b => {
     const grp = b.mode === 'gruppe', s = sums(b, byBet[b.id] || []), dl = daysLeft(b.end_date);
-    const right = b.status === 'offen' ? `<span class="tag wait">${grp ? 'wartet auf Start' : 'wartet auf Annahme'}</span>` : b.status === 'abgelehnt' ? '<span class="tag">abgelehnt</span>' : b.status === 'beendet' ? (b.plan ? (wonBy(b, me.id) ? 'gewonnen' : 'beendet') : grp && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner ? (b.winner === me.id ? 'gewonnen' : 'verloren') : 'unentschieden') : (dl >= 0 ? `noch ${dl} Tage` : 'abrechnen');
+    const right = b.status === 'offen' ? `<span class="tag wait">${abgelaufen(b) ? 'abgelaufen' : grp ? 'wartet auf Start' : 'wartet auf Annahme'}</span>` : b.status === 'abgelehnt' ? '<span class="tag">abgelehnt</span>' : b.status === 'beendet' ? (b.plan ? (wonBy(b, me.id) ? 'gewonnen' : 'beendet') : grp && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner ? (b.winner === me.id ? 'gewonnen' : 'verloren') : 'unentschieden') : (dl >= 0 ? `noch ${dl} Tage` : 'abrechnen');
     return `<a class="card ch" href="#/wette/${esc(b.id)}"><div class="row"><span class="tag">${tag(b)}</span><span class="mut small">${right}</span></div><div class="mitfigur"><h3>${esc(b.title)}</h3>${F.svg(b.stake, 56, b.status === 'beendet' && !wonBy(b, me.id))}</div><p class="mut" style="margin:0">${grp ? people(b.members.length) : 'gegen ' + esc(rivalName(b))}</p>${!b.plan && (b.status === 'aktiv' || b.status === 'beendet') ? (grp ? table(b, ranking(b, byBet[b.id] || []), 3) : progress(b, s, false)) : ''}<p class="mut">Einsatz: ${esc(b.stake)}</p></a>`;
   };
-  const act = bets.filter(b => b.status === 'aktiv'), open = bets.filter(b => b.status === 'offen' || b.status === 'abgelehnt'), done = bets.filter(b => b.status === 'beendet');
+  const act = bets.filter(b => b.status === 'aktiv'), open = bets.filter(b => b.status === 'offen' || b.status === 'abgelehnt'), done = bets.filter(b => b.status === 'beendet' && !b.archiv), archiv = bets.filter(b => b.archiv).length;
   const wl = rec.w + rec.l ? rec.w / (rec.w + rec.l) * 100 : 50;
   app.innerHTML = `<h1>Hallo ${esc(me.name)}.</h1><p class="mut">${act.length ? `${act.length} ${act.length === 1 ? 'Wette läuft' : 'Wetten laufen'}.` : 'Zeit für eine Wette.'}</p>
   <div class="row"><h2>Laufende Wetten</h2><button class="pill" data-act="reload">Aktualisieren</button></div>
   ${act.length ? act.map(card).join('') : `<div class="card"><p style="margin:0">Noch keine laufende Wette. Such dir eine Vorlage aus und schick den Link an einen Freund oder deine Gruppe.</p><a class="btn red wide" href="#/neu">Erste Wette starten</a></div>`}
   ${open.length ? `<h3 class="sub">Einladungen</h3>${open.map(card).join('')}` : ''}
   ${done.length ? `<h3 class="sub">Abgeschlossen</h3>${done.map(card).join('')}` : ''}
+  ${archiv ? `<a class="btn ghost wide" href="#/archiv">Archiv (${archiv})</a>` : ''}
   <section class="board" aria-label="Deine Bilanz"><div class="vs"><div><span class="nm">Du</span><b class="a">${rec.w}</b></div><i>:</i><div><b class="b">${rec.l}</b><span class="nm">Gegner</span></div></div><div class="tug" role="img" aria-label="Siege gegen Niederlagen"><i class="a" style="width:${Math.max(6, Math.min(94, wl))}%"></i><i class="b"></i></div><p>Deine Bilanz aus allen Duellen</p></section>`;
 }
 function vTemplates() {
@@ -401,7 +435,7 @@ function feedHtml(b, es) {
   const live = b.status === 'aktiv';
   return `${live ? `<h3 class="sub">Verlauf</h3><div class="chips">${['Kauf schon mal den Einsatz.', 'Das holst du nie auf.', 'Respekt. Reicht aber nicht.'].map(x => `<button class="chip" data-act="talk" data-t="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <form id="talk" class="linkbox"><input id="talkin" maxlength="200" placeholder="Spruch schreiben …" aria-label="Spruch"><button class="btn" type="submit">Senden</button></form>` : '<h3 class="sub">Verlauf</h3>'}
-  <ul class="feed">${es.length ? es.map(e => { const own = e.user_id === me.id; return `<li class="${e.kind === 'spruch' ? 'spruch' : ''} ${own ? 'ich' : ''}"><i class="dot ${own ? 'a' : 'b'}"></i><div><b>${esc(nameOf(b, e.user_id))}</b> ${e.kind === 'fortschritt' ? `+${n1(e.amount)} ${esc(b.unit)}${e.note ? ' · ' + esc(e.note) : ''}` : `<q>„${esc(e.note)}“</q>`}<span class="mut small"> · ${when(e.created_at)}</span>${own && live && (e.kind === 'spruch' || canTrack(b)) ? ` <button class="del" data-act="delEntry" data-id="${esc(e.id)}">löschen</button>` : ''}</div></li>`; }).join('') : '<li class="mut">Noch nichts passiert.</li>'}</ul>`;
+  <ul class="feed">${es.length ? es.map(e => { const own = e.user_id === me.id; return `<li class="${e.kind === 'spruch' ? 'spruch' : ''} ${own ? 'ich' : ''}"><i class="dot ${own ? 'a' : 'b'}"></i><div><b>${esc(nameOf(b, e.user_id))}</b> ${e.kind === 'fortschritt' ? `+${n1(e.amount)} ${esc(b.unit)}${e.note ? ' · ' + esc(e.note) : ''}` : `<q>„${esc(e.note)}“</q>`}<span class="mut small"> · ${when(e.created_at)}</span>${own && live && (e.kind === 'spruch' || canTrack(b)) ? ` <button class="del" data-act="delEntry" data-id="${esc(e.id)}">löschen</button>` : ''}</div></li>`; }).join('') : `<li class="mut">${b.aufgeraeumt_am ? AUFGERAEUMT : 'Noch nichts passiert.'}</li>`}</ul>`;
 }
 function vGroup(b, es) {
   const live = b.status === 'aktiv', open = b.status === 'offen', host = b.creator === me.id, n = b.members.length, st = canSettle(b);
@@ -411,7 +445,7 @@ function vGroup(b, es) {
   const owe = b.winner && b.winner !== me.id && (b.payer === 'alle' || place === lastPlace), winner = b.winner ? nameOf(b, b.winner) : '';
   const debtors = b.members.filter(m => m.user_id !== b.winner && (b.payer === 'alle' || m.place === lastPlace)).map(m => esc(m.name)).join(', ');
   const say = !live ? '' : my.v === 0 ? 'Du hast noch nichts eingetragen.' : my.rank === 1 ? 'Du führst. Halt das Tempo.' : `Platz ${my.rank} von ${n}. ${n1(rows[0].sc - my.sc)} ${hasHc(b) ? 'Prozentpunkte' : esc(b.unit)} bis zur Spitze.`;
-  app.innerHTML = `<a class="back" href="#/">‹ Alle Wetten</a><div><span class="tag">${tag(b)}</span></div><h1>${esc(b.title)}</h1>
+  app.innerHTML = `${zurueck(b)}<div><span class="tag">${tag(b)}</span></div><h1>${esc(b.title)}</h1>
   <p class="mut" style="margin:0">${people(n)} · angelegt von ${esc(host ? 'dir' : nameOf(b, b.creator))}</p>
   ${open ? `<div class="card"><h3>${n < 3 ? `Noch ${3 - n} ${n === 2 ? 'Person fehlt' : 'Personen fehlen'}` : 'Bereit zum Start'}</h3><p class="mut small">${host ? 'Schick den Link in eure Gruppe. Wenn alle da sind, startest du. Danach kann niemand mehr dazukommen.' : `${esc(nameOf(b, b.creator))} startet, sobald alle da sind.`}</p>
     ${n < 10 ? `<div class="linkbox"><input id="ilink" readonly value="${esc(link)}" aria-label="Einladungslink"><button class="btn" data-act="copy">Kopieren</button></div>
@@ -419,7 +453,7 @@ function vGroup(b, es) {
     ${api.demo && n < 4 ? `<button class="btn ghost wide" data-act="demoCrew" data-id="${esc(b.id)}">Demo: Drei Freunde treten bei</button>` : ''}</div>
     <h3 class="sub">Dabei</h3><ul class="hist crew">${b.members.map(m => `<li><b>${esc(nameOf(b, m.user_id))}</b><span class="mut small">${hasHc(b) ? `Schnitt ${n1(m.base)} ${esc(b.unit)}` : ''}</span>${host && m.user_id !== me.id ? `<button class="del" data-act="leaveAsk" data-id="${esc(b.id)}" data-user="${esc(m.user_id)}" data-name="${esc(m.name)}">entfernen</button>` : '<span></span>'}</li>`).join('')}</ul>
     ${late ? '<div class="card warn"><p style="margin:0">Das Enddatum ist vorbei. Bitte eine neue Challenge anlegen.</p></div>' : ''}
-    ${host ? `<button class="btn red wide" data-act="startAsk" data-id="${esc(b.id)}" data-n="${n}"${n < 3 || late ? ' disabled' : ''}>Challenge starten</button><button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Challenge zurückziehen</button>` : `<button class="btn ghost wide" data-act="leaveAsk" data-id="${esc(b.id)}" data-user="${esc(me.id)}">Gruppe verlassen</button>`}` : ''}
+    ${host ? `<button class="btn red wide" data-act="startAsk" data-id="${esc(b.id)}" data-n="${n}"${n < 3 || late ? ' disabled' : ''}>Challenge starten</button><button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">${late ? 'Abgelaufene Challenge löschen' : 'Challenge zurückziehen'}</button>` : `<button class="btn ghost wide" data-act="leaveAsk" data-id="${esc(b.id)}" data-user="${esc(me.id)}">Gruppe verlassen</button>`}` : ''}
   <div class="facts"><div><span>Ende</span><b>${fmt(b.end_date)}</b></div><div><span>Nachweis</span><b>${esc(b.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(b.stake)}</b></div></div>
   <p class="mut small">${payerTxt(b)}</p>
   ${b.status === 'beendet' ? `<div class="result ${!b.winner ? 'draw' : b.winner === me.id ? '' : 'lost'}"><div class="big">${!b.winner ? 'Remis.' : b.winner === me.id ? 'Sieg.' : `Platz ${place}.`}</div><p>${!b.winner ? 'Niemand hat etwas eingetragen. Kein Einsatz fällig.' : b.winner === me.id ? `Du bekommst von ${debtors}: ${esc(b.stake)}` : `${esc(winner)} hat gewonnen. ${owe ? `Du schuldest: ${esc(b.stake)}` : 'Du bist raus aus der Sache.'}`}</p><a class="btn wide" href="#/bilanz">Zur Bilanz</a></div>` : ''}
@@ -427,7 +461,7 @@ function vGroup(b, es) {
   <details class="rules"><summary>Regeln (${(b.rules || []).length})</summary><ul>${(b.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
   ${canTrack(b) ? entryForm(b) : live ? '<div class="card"><p style="margin:0">Die Zeit zum Nachtragen ist vorbei. Jetzt kann abgerechnet werden.</p></div>' : ''}
   ${live && api.demo ? `<button class="btn ghost wide" data-act="demoRival" data-id="${esc(b.id)}">Demo: Die anderen tragen etwas ein</button>` : ''}
-  ${open ? '' : feedHtml(b, es)}
+  ${open ? '' : feedHtml(b, es)}${ablageKnoepfe(b)}
   ${live ? `<button class="btn ${st.ok ? 'red' : 'ghost'} wide" data-act="settleAsk" data-group="1" data-id="${esc(b.id)}"${st.ok ? '' : ' disabled'}>Jetzt abrechnen</button>${st.why ? `<p class="mut small">${esc(st.why)}</p>` : ''}` : ''}`;
 }
 function ergebnis(b) {
@@ -448,13 +482,13 @@ async function vBet(id) {
   const leadTxt = b.mode === 'duell' && live && b.opponent ? (m.sc === t.sc ? 'Gleichstand. Jetzt zählt jeder Eintrag.' : m.sc > t.sc ? `Du liegst vorn${hasHc(b) ? ', mit Handicap gerechnet' : ''}. Halt das Tempo.` : `${esc(rivalName(b))} liegt vorn${hasHc(b) ? ', mit Handicap gerechnet' : ''}. Zeit nachzulegen.`) : '';
   const who = b.mode === 'solo' ? `${soloIsMe(b) ? 'Du musst' : esc(rivalName(b)) + ' muss'} das Ziel schaffen, ${soloIsMe(b) ? esc(rivalName(b)) + ' wettet' : 'du wettest'} dagegen.` : '';
   const link = inviteLink(b.invite_code), share = `${me.name} fordert dich heraus: ${b.title} – Einsatz: ${b.stake}. Wette gilt? ${link}`;
-  app.innerHTML = `<a class="back" href="#/">‹ Alle Wetten</a><div><span class="tag">${tag(b)}</span></div><h1>${esc(b.title)}</h1>
+  app.innerHTML = `${zurueck(b)}<div><span class="tag">${tag(b)}</span></div><h1>${esc(b.title)}</h1>
   <p class="mut" style="margin:0">Du gegen ${esc(rivalName(b))}</p>
   ${b.status === 'offen' ? `<div class="card"><h3>Lade deinen Gegner ein</h3><p class="mut small">Schick diesen Link. Wer ihn öffnet, meldet sich an und nimmt die Wette an.</p>
     <div class="linkbox"><input id="ilink" readonly value="${esc(link)}" aria-label="Einladungslink"><button class="btn" data-act="copy">Kopieren</button></div>
     <a class="btn blue wide" href="https://wa.me/?text=${encodeURIComponent(share)}" target="_blank" rel="noopener">Per WhatsApp schicken</a>
     ${api.demo ? `<button class="btn ghost wide" data-act="demoAccept" data-id="${esc(b.id)}">Demo: Marco nimmt an</button>` : ''}
-    <button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette zurückziehen</button></div>` : ''}
+    <button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">${abgelaufen(b) ? 'Abgelaufene Wette löschen' : 'Wette zurückziehen'}</button></div>` : ''}
   ${b.status === 'abgelehnt' ? `<div class="card warn"><p style="margin:0">Die Einladung wurde abgelehnt.</p><button class="btn ghost wide" data-act="cancel" data-id="${esc(b.id)}">Wette löschen</button></div>` : ''}
   ${b.status === 'beendet' ? ergebnis(b) : ''}
   ${b.status !== 'offen' && b.status !== 'abgelehnt' ? (b.mode === 'duell' && b.opponent ? bands(b, s) : progress(b, s, true)) : ''}
@@ -463,14 +497,22 @@ async function vBet(id) {
   <div class="facts"><div><span>Ende</span><b>${fmt(b.end_date)}</b></div><div><span>Nachweis</span><b>${esc(b.proof || 'Ehrenwort')}</b></div><div><span>Einsatz</span><b>${esc(b.stake)}</b></div></div>
   <details class="rules"><summary>Regeln (${(b.rules || []).length})</summary><ul>${(b.rules || []).map(r => `<li>${esc(r)}</li>`).join('')}</ul></details>
   ${live && api.demo ? `<button class="btn ghost wide" data-act="demoRival" data-id="${esc(b.id)}">Demo: Marco trägt etwas ein</button>` : ''}
-  ${feedHtml(b, es)}
+  ${feedHtml(b, es)}${ablageKnoepfe(b)}
   ${live ? `<button class="btn ${st.ok ? 'red' : 'ghost'} wide" data-act="settleAsk" data-id="${esc(b.id)}"${st.ok ? '' : ' disabled'}>Jetzt abrechnen</button>${st.why ? `<p class="mut small">${esc(st.why)}</p>` : ''}${api.demo ? '<p class="mut small">Im Demo-Modus geht Abrechnen jederzeit.</p>' : ''}` : ''}`;
+}
+const zeile = b => `<li><span class="d">${fmtS(b.settled_at || b.created_at)}</span><a href="#/wette/${esc(b.id)}">${esc(b.title)}</a><span class="${wonBy(b, me.id) ? 'w' : b.winner ? 'l' : ''}">${b.plan ? (wonBy(b, me.id) ? 'Sieg' : placeOf(b) ? `Platz ${placeOf(b)} von ${b.members.length}` : 'Beendet') : b.mode === 'gruppe' && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner === me.id ? 'Sieg' : b.winner ? 'Niederlage' : 'Remis'}</span></li>`;
+const neuesteZuerst = (a, b) => String(b.settled_at || b.created_at).localeCompare(String(a.settled_at || a.created_at));
+async function vArchiv() {
+  chrome(true); loading();
+  const bets = (await api.listBets()).filter(b => b.archiv).sort(neuesteZuerst);
+  app.innerHTML = `<a class="back" href="#/">‹ Alle Wetten</a><h1>Archiv</h1><p class="mut">Archivierte Wetten zählen weiter in deiner Bilanz.</p>
+  ${bets.length ? `<ul class="hist">${bets.map(zeile).join('')}</ul>` : '<p>Hier ist noch nichts. Öffne eine abgeschlossene Wette und tippe auf „Archivieren“.</p>'}`;
 }
 async function vLedger() {
   chrome(true); loading();
   const [bets, debts] = await Promise.all([api.listBets(), api.debts()]);
   const rec = record(bets), open = debts.filter(d => !d.paid), paid = debts.filter(d => d.paid);
-  const done = bets.filter(b => b.status === 'beendet').sort((a, b) => String(b.settled_at || b.created_at).localeCompare(String(a.settled_at || a.created_at)));
+  const done = bets.filter(b => b.status === 'beendet').sort(neuesteZuerst);
   const tot = rec.w + rec.l, quote = tot ? Math.round(rec.w / tot * 100) : 0;
   const top = Object.entries(rec.rivals).sort((a, b) => b[1].n - a[1].n)[0];
   app.innerHTML = `${top ? `<section class="board" aria-label="Erzrivale"><div class="vs"><div><span class="nm">Du</span><b class="a">${top[1].w}</b></div><i>:</i><div><b class="b">${top[1].l}</b><span class="nm">${esc(top[0])}</span></div></div><div class="tug" role="img" aria-label="Bilanz gegen deinen Erzrivalen"><i class="a" style="width:${top[1].w + top[1].l ? Math.max(6, Math.min(94, top[1].w / (top[1].w + top[1].l) * 100)) : 50}%"></i><i class="b"></i></div><p>Dein Erzrivale</p></section>` : '<h1>Bilanz</h1>'}
@@ -478,7 +520,7 @@ async function vLedger() {
   <h2 class="sub">Offene Einsätze</h2>
   ${open.length ? open.map(d => `<div class="card debt">${F.svg(d.what, 60, d.from_user === me.id)}<div style="flex:1"><b>${d.from_user === me.id ? 'Du schuldest ' + esc(d.t && d.t.name) : esc(d.f && d.f.name) + ' schuldet dir'}</b> ${esc(d.what)}<p class="mut">aus: ${esc(d.b && d.b.title)}</p></div><button class="btn" data-act="paid" data-id="${esc(d.id)}">Eingelöst</button></div>`).join('') : '<div class="card mut">Alles beglichen.</div>'}
   ${Object.keys(rec.rivals).length > 1 ? `<h3 class="sub">Gegen wen</h3><ul class="hist">${Object.entries(rec.rivals).map(([n, r]) => `<li><span class="d">${r.n} Wetten</span><span>${esc(n)}</span><span>${r.w}:${r.l}</span></li>`).join('')}</ul>` : ''}
-  <h3 class="sub">Ewige Bilanz</h3>${done.length ? `<ul class="hist">${done.map(b => `<li><span class="d">${fmtS(b.settled_at || b.created_at)}</span><a href="#/wette/${esc(b.id)}">${esc(b.title)}</a><span class="${wonBy(b, me.id) ? 'w' : b.winner ? 'l' : ''}">${b.plan ? (wonBy(b, me.id) ? 'Sieg' : placeOf(b) ? `Platz ${placeOf(b)} von ${b.members.length}` : 'Beendet') : b.mode === 'gruppe' && b.winner ? `Platz ${placeOf(b)} von ${b.members.length}` : b.winner === me.id ? 'Sieg' : b.winner ? 'Niederlage' : 'Remis'}</span></li>`).join('')}</ul>` : '<p class="mut">Noch keine abgeschlossene Wette.</p>'}
+  <h3 class="sub">Ewige Bilanz</h3>${done.length ? `<ul class="hist">${done.map(zeile).join('')}</ul>` : '<p class="mut">Noch keine abgeschlossene Wette.</p>'}
   ${paid.length ? `<p class="mut small">${paid.length} ${paid.length === 1 ? 'Einsatz' : 'Einsätze'} schon eingelöst.</p>` : ''}`;
 }
 async function vProfile() {
@@ -490,7 +532,7 @@ async function vProfile() {
 }
 
 // ------------------------------------------------------------ Routing und Start
-function setNav(h) { document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.go === h || (h.startsWith('#/wette') && b.dataset.go === '#/') || (h.startsWith('#/neu') && b.dataset.go === '#/neu'))); }
+function setNav(h) { document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.go === h || ((h.startsWith('#/wette') || h === '#/archiv') && b.dataset.go === '#/') || (h.startsWith('#/neu') && b.dataset.go === '#/neu'))); }
 async function route() {
   let h = location.hash || '#/';
   if (!h.startsWith('#/')) h = '#/';
@@ -501,6 +543,7 @@ async function route() {
     else if (h.startsWith('#/neu/')) vConfigure(decodeURIComponent(h.slice(6)));
     else if (h.startsWith('#/wette/')) await vBet(decodeURIComponent(h.slice(8)));
     else if (h === '#/bilanz') await vLedger();
+    else if (h === '#/archiv') await vArchiv();
     else if (h === '#/profil') await vProfile();
     else await vList();
   } catch (e) { app.innerHTML = `<div class="card warn"><p style="margin:0">${esc(e.message || 'Fehler beim Laden.')}</p><button class="btn wide" data-act="reload">Nochmal versuchen</button></div>`; console.error(e); }
@@ -559,6 +602,10 @@ const A = {
   paid: async d => { try { await api.markPaid(+d.id); route(); toast('Eingelöst. Schuld beglichen.'); } catch (e) { fail(e); } },
   logout: async () => { try { await api.logout(); me = null; location.hash = '#/'; start(); } catch (e) { fail(e); } },
   close: closeSheet,
+  archivAsk: d => sheet(`<h2>Ins Archiv?</h2><p>Die Wette verschwindet aus deiner Liste, zählt aber weiter in deiner Bilanz.</p><p class="mut">Sobald alle Beteiligten archiviert oder gelöscht haben, werden einzelne Einträge, Sprüche und Chat für immer entfernt. Der Endstand bleibt.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="ablegen" data-art="archiv" data-id="${esc(d.id)}">Archivieren</button></div>`),
+  loeschAsk: d => sheet(`<h2>Wette löschen?</h2><p>Sie verschwindet für dich endgültig und zählt nicht mehr in deiner Bilanz.</p><p class="mut">Die anderen behalten sie, bis sie selbst löschen.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="ablegen" data-art="geloescht" data-id="${esc(d.id)}">Löschen</button></div>`),
+  ablegen: async d => { try { await api.ablegen(d.id, d.art); closeSheet(); if (location.hash === '#/') route(); else location.hash = '#/'; toast(d.art === 'archiv' ? 'Im Archiv' : 'Wette gelöscht'); } catch (e) { fail(e); } },
+  archivRaus: async d => { try { await api.ablegen(d.id, null); toast('Zurückgeholt'); route(); } catch (e) { fail(e); } },
   ...KI.aktionen
 };
 // Abstand aus eigener Sicht, null bei allem außer Duellen. Fehler hier dürfen das Eintragen nie stören.
