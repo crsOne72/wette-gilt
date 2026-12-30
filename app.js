@@ -641,10 +641,10 @@ document.addEventListener('submit', async e => {
     if (!(v > 0)) { $('#eerr').textContent = 'Bitte eine Menge größer als 0 eingeben.'; return; }
     const knopf = e.target.querySelector('button[type=submit]'); knopf.disabled = true; // Doppeltippen darf nicht doppelt eintragen
     try {
-      const bid = currentBet(), vor = await abstand(bid);
-      await api.addEntry(bid, { kind: 'fortschritt', amount: v, note: $('#note').value.trim() });
+      const bid = currentBet(), note = $('#note').value.trim(), vor = await abstand(bid); // Notiz vorher lesen: Beim Weiterklicken ist das Formular weg
+      await api.addEntry(bid, { kind: 'fortschritt', amount: v, note });
       const nach = vor && await abstand(bid); await route();
-      if (nach && vor.d <= 0 && nach.d > 0) sheet(`<div class="flip">${F.svg(nach.b.stake, 130)}<h2>Führungs&shy;wechsel!</h2><p>Du liegst jetzt vor <em>${esc(rivalName(nach.b))}</em>.</p><button class="btn red wide" data-act="stichel" data-t="Na, wie ist die Aussicht von hinten?">„Na, wie ist die Aussicht von hinten?“</button><button class="btn ghost wide" data-act="close">Still genießen</button></div>`);
+      if (nach && vor.d <= 0 && nach.d > 0 && currentBet() === bid) sheet(`<div class="flip">${F.svg(nach.b.stake, 130)}<h2>Führungs&shy;wechsel!</h2><p>Du liegst jetzt vor <em>${esc(rivalName(nach.b))}</em>.</p><button class="btn red wide" data-act="stichel" data-t="Na, wie ist die Aussicht von hinten?">„Na, wie ist die Aussicht von hinten?“</button><button class="btn ghost wide" data-act="close">Still genießen</button></div>`);
       else toast('Eingetragen');
     } catch (er) { knopf.disabled = false; const f = $('#eerr'); if (f) f.textContent = er.message; }
   }
