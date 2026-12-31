@@ -81,12 +81,44 @@ function canSettle(b, s) {
   return after ? { ok: true } : { ok: false, why: `Abrechnen geht ab ${from}.` };
 }
 
+// ------------------------------------------------------------ Anmeldung per E-Mail-Link
+// Prüft die Adresse, bevor Supabase sie liest. Supabase würde bei einem abgelaufenen Link die vorhandene
+// Anmeldung löschen und bei einem fremden Link ersetzen. Ein Konto ohne E-Mail wäre damit für immer weg.
+function linkPruefen(url) {
+  const h = new URLSearchParams(location.hash.slice(1)), s = new URLSearchParams(location.search);
+  const saeubern = () => {
+    ['error', 'error_code', 'error_description'].forEach(k => s.delete(k));
+    history.replaceState(null, '', location.pathname + (String(s) ? '?' + s : ''));
+  };
+  const code = h.get('error_code') || s.get('error_code') || h.get('error') || s.get('error');
+  if (code) { saeubern(); return { fehler: code === 'otp_expired' ? 'Der Link aus der E-Mail ist abgelaufen oder wurde schon benutzt. Lass dir einfach einen neuen schicken.' : 'Der Link aus der E-Mail hat nicht funktioniert. Lass dir einfach einen neuen schicken.' }; }
+  const access_token = h.get('access_token'), refresh_token = h.get('refresh_token');
+  if (!access_token || !refresh_token) return {};
+  try {
+    const alt = JSON.parse(store.get('sb-' + new URL(url).hostname.split('.')[0] + '-auth-token'));
+    const neu = JSON.parse(atob(access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    if (alt && alt.user && alt.user.is_anonymous && alt.user.id !== neu.sub) { saeubern(); return { wechsel: { access_token, refresh_token, exp: neu.exp } }; }
+  } catch (e) {}
+  return {};
+}
+const mailFehler = e => {
+  const c = e.code || '', m = e.message || '';
+  if (c === 'email_exists') return 'Diese Adresse gehört schon zu einem anderen Konto. Zwei Konten lassen sich nicht zusammenlegen. Nimm bitte eine andere Adresse.';
+  if (/rate_limit/.test(c) || /rate limit|security purposes/i.test(m)) return 'Gerade wurden zu viele E-Mails verschickt. Warte bitte etwas und versuch es dann noch einmal.';
+  if (c === 'email_address_not_authorized' || /not authorized|sending .*email/i.test(m)) return 'Die E-Mail konnte nicht verschickt werden. Der E-Mail-Versand ist noch nicht richtig eingerichtet (siehe README, Schritt 6).';
+  if (/invalid/.test(c) || /invalid/i.test(m)) return 'Diese E-Mail-Adresse wird nicht angenommen. Bitte prüf die Schreibweise.';
+  return m || 'Das hat nicht geklappt. Versuch es bitte noch einmal.';
+};
+const mailOk = v => /^\S+@\S+\.\S+$/.test(v);
+const postfach = (email, danach) => `<h2>Schau in dein Postfach</h2><p>Wir haben einen Link an <b>${esc(email)}</b> geschickt. ${danach}</p><p class="mut small">Nichts angekommen? Schau im Spam-Ordner nach oder lade die Seite neu und versuch es noch einmal.</p>`;
+
 // ------------------------------------------------------------ Datenzugriff: Supabase
 function supaApi() {
   if (!window.supabase || !window.supabase.createClient) throw new Error('Supabase konnte nicht geladen werden. Bitte Internetverbindung prüfen.');
   const url = String(CFG.supabaseUrl).trim().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
+  const link = linkPruefen(url); // muss vor createClient laufen
   const sb = window.supabase.createClient(url, String(CFG.supabaseAnonKey).trim());
-  const q = async p => { const { data, error } = await p; if (error) throw new Error(error.message); return data; };
+  const q = async p => { const { data, error } = await p; if (error) throw Object.assign(new Error(error.message), { code: error.code }); return data; };
   const BET = '*, c:profiles!bets_creator_fkey(name), o:profiles!bets_opponent_fkey(name)';
   // Mitglieder nur laden, wenn es Gruppen gibt: So läuft die App auch ohne gruppen.sql weiter
   const withMembers = async bets => {
@@ -116,10 +148,15 @@ function supaApi() {
       return uid;
     },
     uid: () => uid,
-    async email() { const { data } = await sb.auth.getUser(); return data.user ? data.user.email : ''; },
-    login: email => q(sb.auth.signInWithOtp({ email, options: { emailRedirectTo: baseUrl() } })),
+    link,
+    // Ein abgelaufener Schlüssel würde beim Einlösen auch die bisherige Anmeldung löschen, deshalb vorher prüfen
+    wechseln: async () => { if (link.wechsel.exp * 1000 < Date.now() + 1e4) throw new Error('abgelaufen'); const d = await q(sb.auth.setSession(link.wechsel)); uid = d.user.id; },
+    // Die Einladung reist im Link mit, falls er in einem anderen Browser aufgeht
+    login: (email, code) => q(sb.auth.signInWithOtp({ email, options: { emailRedirectTo: code ? inviteLink(code) : baseUrl() } })),
+    // Hängt die E-Mail an das bestehende Konto: gleiche Kennung, alle Wetten bleiben
+    async sichern(email) { const d = await q(sb.auth.updateUser({ email }, { emailRedirectTo: baseUrl() })); return d.user; },
+    async konto() { const u = (await q(sb.auth.getUser())).user; return { anon: !!u.is_anonymous, email: u.email || '', offen: u.new_email || '' }; },
     async loginAnon() { const d = await q(sb.auth.signInAnonymously()); uid = d && d.user ? d.user.id : uid; return uid; },
-    async isAnon() { const { data } = await sb.auth.getUser(); return !!(data.user && data.user.is_anonymous); },
     logout: () => q(sb.auth.signOut()),
     getProfile: () => q(sb.from('profiles').select('id,name').eq('id', uid).maybeSingle()),
     saveProfile: name => q(sb.from('profiles').upsert({ id: uid, name })),
@@ -197,10 +234,10 @@ function demoApi() {
     },
     init: async () => ME,
     uid: () => ME,
-    email: async () => 'demo@beispiel.de',
+    link: {},
+    konto: async () => ({ anon: false, email: 'demo@beispiel.de', offen: '' }),
     login: async () => {},
     loginAnon: async () => ME,
-    isAnon: async () => false,
     logout: async () => { S = seed(); save(); },
     getProfile: async () => S.profile,
     saveProfile: async name => { S.profile.name = name; save(); },
@@ -322,13 +359,14 @@ function vLogin(inv) {
   chrome(false);
   app.innerHTML = `<section class="hero"><h1>Einmal gesagt – Wette gilt.</h1><p class="mut">Wetten unter Freunden: fair geregelt, gemeinsam getrackt, sauber abgerechnet. Ohne Echtgeld, nur Ehre und Einsatz.</p></section>
   ${inv ? `<div class="card"><span class="tag">Einladung</span><h3 style="margin:8px 0 4px">${esc(inv.creator_name)} ${inv.mode === 'gruppe' ? 'lädt dich in die Gruppe ein' : 'fordert dich heraus'}</h3><p style="margin:0">${esc(inv.title)}</p><p class="mut small" style="margin:6px 0 0">Einsatz: ${esc(inv.stake)} · Ende: ${fmt(inv.end_date)}</p></div>` : ''}
-  <form id="quick" class="card"><h2>${inv ? 'Mitmachen' : 'Loslegen'}</h2><p class="mut small">Ohne E-Mail und ohne Passwort. Dein Konto bleibt in diesem Browser gespeichert.</p>
-  <label for="qname">Dein Name</label><input id="qname" maxlength="40" autocomplete="given-name" required placeholder="z. B. Christian">
-  <p class="err" id="qerr"></p><button class="btn red wide" type="submit">${inv ? 'Weiter zur Einladung' : 'Mit diesem Namen starten'}</button></form>
-  ${CFG.emailLogin ? `<details class="card rules"><summary>Lieber mit E-Mail anmelden</summary>
-  <form id="login"><p class="mut small" style="margin-top:0">Wir schicken dir einen Link. So kannst du die App auch auf mehreren Geräten nutzen.</p>
+  ${CFG.emailLogin ? `<form id="login" class="card"><h2>${inv ? 'Mitmachen' : 'Loslegen'}</h2><p class="mut small">Wir schicken dir einen Link. Tipp ihn an und du bist drin, ganz ohne Passwort.</p>
   <label for="email">E-Mail-Adresse</label><input id="email" type="email" autocomplete="email" required placeholder="name@beispiel.de">
-  <p class="err" id="lerr"></p><button class="btn wide" type="submit">Anmelde-Link schicken</button></form></details>` : ''}`;
+  <p class="err" id="lerr">${esc(api.link.fehler || '')}</p><button class="btn red wide" type="submit">Link schicken</button>
+  <p class="mut small">Deine Adresse nutzen wir nur für die Anmeldung. Deine Freunde sehen nur deinen Namen. <a href="rechtliches.html">Datenschutz</a></p>
+  <p class="mut small">Schon ohne E-Mail dabei? Dann öffne die App in dem Browser, in dem du angefangen hast.</p></form>`
+  : `<form id="quick" class="card"><h2>${inv ? 'Mitmachen' : 'Loslegen'}</h2><p class="mut small">Ohne E-Mail und ohne Passwort. Dein Konto bleibt in diesem Browser gespeichert.</p>
+  <label for="qname">Dein Name</label><input id="qname" maxlength="40" autocomplete="given-name" required placeholder="z. B. Christian">
+  <p class="err" id="qerr"></p><button class="btn red wide" type="submit">${inv ? 'Weiter zur Einladung' : 'Mit diesem Namen starten'}</button></form>`}`;
 }
 function vName() {
   chrome(false);
@@ -363,7 +401,7 @@ function vGroupInvite(inv, code) {
 }
 async function vList() {
   chrome(true); loading();
-  const bets = await api.listBets();
+  const [bets, konto] = await Promise.all([api.listBets(), CFG.emailLogin ? api.konto().catch(() => null) : null]);
   const ids = bets.filter(b => b.status !== 'abgelehnt' && !b.archiv && !b.endstand).map(b => b.id);
   const ents = await api.allEntries(ids);
   const byBet = {}; ents.forEach(e => { (byBet[e.bet_id] = byBet[e.bet_id] || []).push(e); });
@@ -376,6 +414,7 @@ async function vList() {
   const act = bets.filter(b => b.status === 'aktiv'), open = bets.filter(b => b.status === 'offen' || b.status === 'abgelehnt'), done = bets.filter(b => b.status === 'beendet' && !b.archiv), archiv = bets.filter(b => b.archiv).length;
   const wl = rec.w + rec.l ? rec.w / (rec.w + rec.l) * 100 : 50;
   app.innerHTML = `<h1>Hallo ${esc(me.name)}.</h1><p class="mut">${act.length ? `${act.length} ${act.length === 1 ? 'Wette läuft' : 'Wetten laufen'}.` : 'Zeit für eine Wette.'}</p>
+  ${konto && konto.anon ? `<div class="card warn"><p style="margin:0">Dein Konto hängt nur an diesem Browser. Mit deiner E-Mail-Adresse kommst du immer wieder an deine Wetten.</p><a class="btn wide" href="#/profil">Konto sichern</a></div>` : ''}
   <div class="row"><h2>Laufende Wetten</h2><button class="pill" data-act="reload">Aktualisieren</button></div>
   ${act.length ? act.map(card).join('') : `<div class="card"><p style="margin:0">Noch keine laufende Wette. Such dir eine Vorlage aus und schick den Link an einen Freund oder deine Gruppe.</p><a class="btn red wide" href="#/neu">Erste Wette starten</a></div>`}
   ${open.length ? `<h3 class="sub">Einladungen</h3>${open.map(card).join('')}` : ''}
@@ -527,9 +566,13 @@ async function vLedger() {
 }
 async function vProfile() {
   chrome(true);
-  const anon = await api.isAnon(), email = anon ? '' : await api.email();
+  const { anon, email, offen } = await api.konto();
   app.innerHTML = `<a class="back" href="#/">‹ Zurück</a><h1>Profil</h1><form id="nameform" class="card"><label for="nm">Dein Name</label><input id="nm" maxlength="40" required value="${esc(me.name)}"><p class="err" id="nerr"></p><button class="btn wide" type="submit">Speichern</button></form>
-  ${anon ? `<div class="card warn"><p style="margin:0">Dein Konto hängt an diesem Browser. Wenn du die Browserdaten löschst oder dich abmeldest, kommst du nicht mehr an deine Wetten.</p></div>` : `<p class="mut small">Angemeldet als ${esc(email)}</p>`}
+  ${anon ? `<div class="card warn"><p style="margin:0">Dein Konto hängt an diesem Browser. Wenn du die Browserdaten löschst oder dich abmeldest, kommst du nicht mehr an deine Wetten.</p></div>
+  ${CFG.emailLogin ? `<form id="sichern" class="card"><h2>Konto sichern</h2><p class="mut small">${offen ? `Der Link an <b>${esc(offen)}</b> wartet noch auf dich. Du kannst dir hier auch einen neuen schicken lassen.` : 'Trag deine E-Mail-Adresse ein und bestätige den Link. Deine Wetten bleiben alle erhalten.'}</p>
+  <label for="smail">E-Mail-Adresse</label><input id="smail" type="email" autocomplete="email" required placeholder="name@beispiel.de" value="${esc(offen)}">
+  <p class="err" id="serr"></p><button class="btn red wide" type="submit">Link schicken</button>
+  <p class="mut small">Deine Adresse nutzen wir nur für die Anmeldung. Deine Freunde sehen sie nicht. <a href="rechtliches.html">Datenschutz</a></p></form>` : ''}` : `<p class="mut small">Angemeldet als ${esc(email)}</p>`}
   ${anon ? '' : `<button class="btn ghost wide" data-act="logout">${api.demo ? 'Demo zurücksetzen' : 'Abmelden'}</button>`}`;
 }
 
@@ -563,6 +606,12 @@ async function start() {
     store.del(PENDING);
     route();
   } catch (e) { app.innerHTML = `<div class="card warn"><p style="margin:0">${esc(e.message)}</p><button class="btn wide" data-act="reload">Nochmal versuchen</button></div>`; console.error(e); }
+}
+
+// Was beim Öffnen eines E-Mail-Links aufgefallen ist und im Anmeldeformular nicht schon steht
+function linkMelden() {
+  if (api.link.wechsel) sheet(`<h2>Konto wechseln?</h2><p>In diesem Browser bist du schon${me ? ` als <b>${esc(me.name)}</b>` : ''} angemeldet, aber ohne E-Mail-Adresse. Der Link gehört zu einem anderen Konto.</p><p class="mut">Wenn du wechselst, kommst du an die Wetten des bisherigen Kontos nicht mehr heran.</p><div class="two"><button class="btn" data-act="kontoBleiben">Hier bleiben</button><button class="btn ghost" data-act="kontoWechseln">Wechseln</button></div>`, true);
+  else if (api.link.fehler && api.uid()) sheet(`<h2>Link nicht mehr gültig</h2><p>${esc(api.link.fehler)}</p><button class="btn wide" data-act="close">Alles klar</button>`);
 }
 
 // ------------------------------------------------------------ Aktionen
@@ -603,6 +652,8 @@ const A = {
     } catch (e) { fail(e); }
   },
   paid: async d => { try { await api.markPaid(+d.id); route(); toast('Eingelöst. Schuld beglichen.'); } catch (e) { fail(e); } },
+  kontoBleiben: () => { closeSheet(); toast('Alles bleibt, wie es war'); },
+  kontoWechseln: async () => { quiet = true; try { await api.wechseln(); closeSheet(); me = null; await start(); } catch (e) { fail(new Error('Der Link ist inzwischen abgelaufen. Lass dir bitte einen neuen schicken.')); } finally { quiet = false; } },
   logout: async () => { try { await api.logout(); me = null; location.hash = '#/'; start(); } catch (e) { fail(e); } },
   close: closeSheet,
   archivAsk: d => sheet(`<h2>Ins Archiv?</h2><p>Die Wette verschwindet aus deiner Liste, zählt aber weiter in deiner Bilanz.</p><p class="mut">Sobald alle Beteiligten archiviert oder gelöscht haben, spätestens nach 90 Tagen, werden einzelne Einträge, Sprüche und Chat für immer entfernt. Der Endstand bleibt.</p><div class="two"><button class="btn ghost" data-act="close">Abbrechen</button><button class="btn red" data-act="ablegen" data-art="archiv" data-id="${esc(d.id)}">Archivieren</button></div>`),
@@ -644,10 +695,17 @@ document.addEventListener('submit', async e => {
   }
   if (id === 'login') {
     const email = $('#email').value.trim(), btn = e.target.querySelector('button');
-    if (!/^\S+@\S+\.\S+$/.test(email)) { $('#lerr').textContent = 'Bitte eine gültige E-Mail-Adresse eingeben.'; return; }
+    if (!mailOk(email)) { $('#lerr').textContent = 'Bitte eine gültige E-Mail-Adresse eingeben.'; return; }
     btn.disabled = true;
-    try { await api.login(email); e.target.innerHTML = `<h2>Schau in dein Postfach</h2><p>Wir haben einen Anmelde-Link an <b>${esc(email)}</b> geschickt. Öffne ihn auf diesem Gerät.</p><p class="mut small">Nichts angekommen? Schau im Spam-Ordner nach oder lade die Seite neu und versuch es noch einmal.</p>`; }
-    catch (err) { btn.disabled = false; $('#lerr').textContent = err.message; }
+    try { await api.login(email, store.get(PENDING)); e.target.innerHTML = postfach(email, 'Tipp ihn an und du bist angemeldet.'); }
+    catch (err) { btn.disabled = false; $('#lerr').textContent = mailFehler(err); }
+  }
+  if (id === 'sichern') {
+    const email = $('#smail').value.trim(), btn = e.target.querySelector('button');
+    if (!mailOk(email)) { $('#serr').textContent = 'Bitte eine gültige E-Mail-Adresse eingeben.'; return; }
+    btn.disabled = true;
+    try { const u = await api.sichern(email); if (!u.is_anonymous) { toast('Konto gesichert'); return route(); } e.target.innerHTML = postfach(email, 'Sobald du ihn antippst, ist dein Konto gesichert.'); }
+    catch (err) { btn.disabled = false; $('#serr').textContent = mailFehler(err); }
   }
   if (id === 'nameform') {
     const name = $('#nm').value.trim(); if (!name) { $('#nerr').textContent = 'Bitte einen Namen eingeben.'; return; }
@@ -708,7 +766,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 (async () => {
   $('#demo').hidden = !DEMO;
-  try { api = DEMO ? demoApi() : supaApi(); await api.init(() => { if (!quiet) { me = null; start(); } }); start(); }
+  try { api = DEMO ? demoApi() : supaApi(); await api.init(() => { if (!quiet) { me = null; start(); } }); await start(); linkMelden(); }
   catch (e) { app.innerHTML = `<div class="card warn"><p style="margin:0">${esc(e.message)}</p></div>`; console.error(e); }
 })();
 })();

@@ -57,16 +57,22 @@ Deine Freunde geben dann nur ihren Namen ein. Ihr Konto bleibt im jeweiligen Bro
 4. Nach ein bis zwei Minuten läuft die App unter `https://DEIN-NAME.github.io/wette-gilt/`.
 5. In Supabase unter **Authentication → URL Configuration** die **Site URL** auf genau diese Adresse setzen.
 
-### 6. Optional: Anmeldung per E-Mail-Link
-Nur nötig, wenn jemand die App auf mehreren Geräten nutzen will. Der eingebaute E-Mail-Versand von Supabase schickt nur an Mitglieder deines Supabase-Teams. Deshalb vorher einen eigenen Versand einrichten:
+### 6. Anmeldung per E-Mail-Link einschalten
+Ist sie an, geben neue Leute nur ihre E-Mail-Adresse ein, tippen den Link in der Mail an und wählen einen Namen. Den reinen Namens-Start aus Schritt 3 gibt es dann nicht mehr. Wer schon ohne E-Mail dabei ist, spielt normal weiter und kann sein Konto im Profil mit einer E-Mail-Adresse sichern. Alle Wetten bleiben dabei erhalten.
+
+Bitte die Reihenfolge einhalten. Der eingebaute Versand von Supabase schickt nur an Mitglieder deines Supabase-Teams, und das höchstens zweimal pro Stunde.
 1. Bei einem E-Mail-Dienst wie Brevo oder Resend ein Konto anlegen und die Absender-Domain bestätigen.
-2. In Supabase unter **Authentication → Emails → SMTP Settings** die Zugangsdaten eintragen.
-3. Unter **Authentication → URL Configuration → Redirect URLs** die App-Adresse eintragen.
-4. In `config.js` `emailLogin: true` setzen.
+2. In Supabase unter **Authentication → Emails → SMTP Settings** die Zugangsdaten eintragen. Danach sind 30 E-Mails pro Stunde erlaubt, das lässt sich unter **Authentication → Rate Limits** ändern.
+3. Unter **Authentication → URL Configuration → Redirect URLs** die App-Adresse mit zwei Sternen am Ende eintragen: `https://DEIN-NAME.github.io/wette-gilt/**`. Ohne die Sterne geht die Einladung verloren, wenn der Link in einem anderen Browser aufgeht.
+4. Optional unter **Authentication → Emails** die Vorlagen **Magic Link**, **Confirm signup** und **Change Email Address** auf Deutsch umschreiben. `{{ .ConfirmationURL }}` muss stehen bleiben.
+5. In `rechtliches.html` den E-Mail-Dienst eintragen.
+6. In `config.js` `emailLogin: true` setzen und mit einer fremden Adresse testen, die nicht zu deinem Supabase-Team gehört. Kommt nichts an, wieder auf `false` stellen.
+
+Die anonyme Anmeldung aus Schritt 3 kann eingeschaltet bleiben.
 
 ### 7. Testen
-1. Die App öffnen, Namen eingeben und eine Wette aus einer Vorlage anlegen.
-2. Den Einladungslink per WhatsApp an einen Freund schicken. Er gibt seinen Namen ein und tippt „Wette gilt!“.
+1. Die App öffnen, anmelden und eine Wette aus einer Vorlage anlegen.
+2. Den Einladungslink per WhatsApp an einen Freund schicken. Er meldet sich an und tippt „Wette gilt!“.
 3. Beide tragen Fortschritte ein. Nach dem Enddatum kann einer von euch abrechnen. Bei einer Ziel-Wette geht das auch sofort, wenn das Ziel erreicht ist.
 
 ### 8. Frei gebaute Challenges einschalten
@@ -90,7 +96,8 @@ Im **SQL Editor** den Inhalt von `supabase/archiv.sql` einfügen und **Run** kli
 - **Gruppen:** 3 bis 10 Personen treten per Link bei, wer angelegt hat, startet. Beim Handicap gibt jeder seinen Schnitt selbst an, alle sehen ihn vor dem Start. Den Einsatz löst der Letzte ein oder alle außer dem Sieger. Abrechnen geht ab dem zweiten Tag nach dem Ende, damit alle nachtragen können.
 - **Frei gebaute Challenges:** Die KI schreibt keinen Programmcode, sondern einen Bauplan, den der Dienst prüft. Bis zum Start können alle im Chat Änderungen vorschlagen. Sie gelten erst, wenn alle zustimmen. Fotos speichert die App nicht, sie gehören in eure Chatgruppe. Bei mehreren Siegern steht der Einsatz nicht in der Bilanz.
 - **Archiv und Löschen:** Beides gilt nur für die Person, die es tut, und erst nach dem Abrechnen. Archivierte Wetten zählen weiter in der Bilanz, gelöschte nicht. Löschen geht erst, wenn der eigene Einsatz eingelöst ist. 90 Tage nach dem Ende kommen abgerechnete Wetten von selbst ins Archiv, sobald jemand die App öffnet. Bei späterem Abrechnen zählt die Frist ab dann. Haben alle archiviert oder gelöscht, bleibt nur der Endstand gespeichert. Haben alle gelöscht, ist die Wette ganz weg. Bei frei gebauten Challenges bleiben im Archiv auch die gezählten Werte, weil die App daraus Endstand und Nebenpreise rechnet.
-- **Konto ohne E-Mail:** Wer Browserdaten löscht, verliert den Zugang. Für einen Test ist das in Ordnung.
+- **Konto ohne E-Mail:** Wer Browserdaten löscht, verliert den Zugang. Ist Schritt 6 eingeschaltet, lässt sich das Konto im Profil mit einer E-Mail-Adresse sichern.
+- **E-Mail-Adressen:** Sie liegen nur in der Anmeldung von Supabase, nicht in den Tabellen der App. Mitspieler sehen nur den Namen.
 - **Kein Geld:** Einsätze werden nur notiert und privat eingelöst. So bleibt die App außerhalb des Glücksspielrechts. Keine Rechtsberatung.
 - **Vor dem öffentlichen Start:** `rechtliches.html` ausfüllen und prüfen lassen.
 - **Kostenloser Supabase-Plan:** Projekte ohne Aktivität werden nach einer Weile pausiert und lassen sich im Dashboard wieder starten.
