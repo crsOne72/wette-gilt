@@ -80,3 +80,6 @@ input::placeholder,textarea::placeholder{color:var(--mut)}
 /* Ergänzung zur Vorlage: lange Wörter umbrechen, Zurück-Link mindestens 13 px */
 h1,h2,h3,.result,.gap span{overflow-wrap:anywhere}
 .back{font-size:14px}
+
+/* Auf der Anmeldeseite ist die Navigation ausgeblendet */
+.nav[hidden]{display:none}
